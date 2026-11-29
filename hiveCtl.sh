@@ -554,7 +554,8 @@ function ensureImpalaKeytabs(){
    done
    HIVECTL_KRB5_RESYNC_KEYTABS=1 ensureKerberosKeytabSecret "${namespace}"
 }
-# Spark principals (spark/<pod fqdn> for spark-client-0 and spark-history-0) from the host list,
+# Spark principals (spark/<pod fqdn> for spark-client-0 and spark-history-0, hive/<pod fqdn> for the
+# Thrift Server spark-thrift-0) from the host list,
 # added to a KDC provisioned before Spark existed.
 function ensureSparkKeytabs(){
    local namespace="$1"
@@ -564,17 +565,17 @@ function ensureSparkKeytabs(){
    local missing=0
 
    realm="$(echo "${namespace}" | tr '[:lower:]' '[:upper:]').LAB"
-   for pod in spark-client-0 spark-history-0; do
+   for pod in spark-client-0 spark-history-0 spark-thrift-0; do
       if [ -z "$(kubectl get secret kerberos-keytabs -n "${namespace}" -o jsonpath="{.data.${pod}\.keytab}" 2>/dev/null)" ]; then
          missing=1
       fi
    done
    [ "${missing}" = "1" ] || return 0
    waitForReady "${namespace}" "krb5kdc" || return 1
-   if ! kubectl exec -n "${namespace}" krb5kdc-0 -- test -f /var/lib/krb5kdc/keytabs/spark-history-0.keytab 2>/dev/null; then
+   if ! kubectl exec -n "${namespace}" krb5kdc-0 -- test -f /var/lib/krb5kdc/keytabs/spark-thrift-0.keytab 2>/dev/null; then
       echo "Adding Spark principals to the ${namespace} KDC ..."
       applyOverlayKustomize "./overlays/${namespace}/krb5kdc/" >/dev/null || return 1
-      until kubectl exec -n "${namespace}" krb5kdc-0 -- grep -q '|spark-history-0$' /config/secure-lab-hosts.list 2>/dev/null; do
+      until kubectl exec -n "${namespace}" krb5kdc-0 -- grep -q '|spark-thrift-0$' /config/secure-lab-hosts.list 2>/dev/null; do
          attempt=$((attempt + 1))
          if [ "${attempt}" -ge 60 ]; then
             echo "krb5kdc-0 did not pick up the Spark hosts in /config/secure-lab-hosts.list"

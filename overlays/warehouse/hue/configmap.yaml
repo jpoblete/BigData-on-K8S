@@ -123,7 +123,7 @@ data:
     http_host=0.0.0.0
     http_port=8888
     use_allowed_hosts=false
-    app_blacklist=search,hbase,oozie,pig,sqoop,zookeeper,security,spark
+    app_blacklist=search,hbase,oozie,pig,sqoop,zookeeper,security
 
     [[kerberos]]
     hue_keytab=__HUE_KEYTAB__
@@ -176,15 +176,26 @@ data:
     # Job Browser > Queries reads the impalad web UI; via the Service it shows one coordinator's queries.
     daemon_api_port=25000
 
+    # Spark SQL editor: Spark Thrift Server. Hue reuses the Hive service principal name, so the server runs
+    # as hive/spark-thrift-0.spark-headless.warehouse.svc.cluster.local (Livy is not deployed).
+    [spark]
+    sql_server_host=spark-thrift-0.spark-headless.warehouse.svc.cluster.local
+    sql_server_port=10000
+    use_sasl=true
+    security_enabled=true
+
     [notebook]
     enable_all_interpreters=false
-    interpreters_shown_on_wheel=hive,impala
+    interpreters_shown_on_wheel=hive,impala,sparksql
     [[interpreters]]
     [[[hive]]]
     name=Hive
     interface=hiveserver2
     [[[impala]]]
     name=Impala
+    interface=hiveserver2
+    [[[sparksql]]]
+    name=Spark SQL
     interface=hiveserver2
     # Must stay "trino": Hue's editor only tracks Trino's next_uri (needed to fetch results) for type
     # "trino". The cost is the generic SQL parser, so the Tables panel may flag catalog.schema.table

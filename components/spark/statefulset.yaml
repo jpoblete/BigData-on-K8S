@@ -3,7 +3,9 @@
 # spark-client-0: idle edge pod. spark-submit / spark-sql / pyspark run the driver here (client mode),
 # executors are created as pods on demand and deleted when the session ends.
 # spark-history-0: History Server reading event logs from hdfs:///spark-history.
-# Both log in with their own keytab (spark/<pod fqdn>), mapped to the HDFS user "spark".
+# spark-thrift-0: Spark Thrift Server (HiveServer2 protocol, Kerberos) for Hue's Spark SQL editor.
+# spark-client-0 and spark-history-0 log in as spark/<pod fqdn> (HDFS user "spark"). spark-thrift-0 is
+# hive/<pod fqdn>: Hue derives the Spark SQL service principal from the Hive one, so it runs as HDFS user "hive".
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -28,19 +30,24 @@ spec:
       securityContext:
         fsGroup: 185
       initContainers:
-        - name: iceberg-jars
+        - name: driver-jars
           image: curlimages/curl:8.10.1
           command: ["/bin/sh", "-ec"]
           args:
-            - >-
-              curl -fsSL -o /jars/iceberg-spark-runtime.jar
-              "https://repo1.maven.org/maven2/org/apache/iceberg/iceberg-spark-runtime-3.5_2.12/${ICEBERG_VERSION}/iceberg-spark-runtime-3.5_2.12-${ICEBERG_VERSION}.jar"
+            - |
+              curl -fsSL --retry 3 -o /jars/iceberg-spark-runtime.jar \
+                "https://repo1.maven.org/maven2/org/apache/iceberg/iceberg-spark-runtime-3.5_2.12/${ICEBERG_VERSION}/iceberg-spark-runtime-3.5_2.12-${ICEBERG_VERSION}.jar"
+              mkdir -p /jars/hive
+              grep -v '^#' /hive-jars/hive-3.1.3-jars.txt | xargs -P 8 -n 1 sh -c 'curl -fsSL --retry 3 -o "/jars/hive/${0##*/}" "$0"'
+              echo "$(ls /jars/hive | wc -l) Hive 3.1.3 client jars"
           env:
             - name: ICEBERG_VERSION
               value: "1.12.0"
           volumeMounts:
             - name: extra-jars
               mountPath: /jars
+            - name: hive-jars-list
+              mountPath: /hive-jars
       containers:
         - name: spark
           image: apache/spark:3.5.9-java17-python3
@@ -82,6 +89,9 @@ spec:
             name: spark-conf
         - name: extra-jars
           emptyDir: {}
+        - name: hive-jars-list
+          configMap:
+            name: spark-hive-jars
         - name: kerberos-config
           configMap:
             name: kerberos-client
@@ -175,5 +185,137 @@ spec:
             secretName: kerberos-keytabs
             items:
               - key: spark-history-0.keytab
+                path: spark.keytab
+            defaultMode: 0440
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: spark-thrift
+  labels:
+    app: spark
+    role: thrift
+spec:
+  serviceName: spark-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      app: spark
+      role: thrift
+  template:
+    metadata:
+      labels:
+        app: spark
+        role: thrift
+    spec:
+      serviceAccountName: spark
+      securityContext:
+        fsGroup: 185
+      initContainers:
+        - name: driver-jars
+          image: curlimages/curl:8.10.1
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              curl -fsSL --retry 3 -o /jars/iceberg-spark-runtime.jar \
+                "https://repo1.maven.org/maven2/org/apache/iceberg/iceberg-spark-runtime-3.5_2.12/${ICEBERG_VERSION}/iceberg-spark-runtime-3.5_2.12-${ICEBERG_VERSION}.jar"
+              mkdir -p /jars/hive
+              grep -v '^#' /hive-jars/hive-3.1.3-jars.txt | xargs -P 8 -n 1 sh -c 'curl -fsSL --retry 3 -o "/jars/hive/${0##*/}" "$0"'
+              echo "$(ls /jars/hive | wc -l) Hive 3.1.3 client jars"
+          env:
+            - name: ICEBERG_VERSION
+              value: "1.12.0"
+          volumeMounts:
+            - name: extra-jars
+              mountPath: /jars
+            - name: hive-jars-list
+              mountPath: /hive-jars
+      containers:
+        - name: spark
+          image: apache/spark:3.5.9-java17-python3
+          command: ["/bin/bash", "-ec"]
+          args:
+            - |
+              fqdn="$(hostname -f)"
+              realm="$(awk '$1 == "default_realm" {print $3}' /etc/krb5.conf)"
+              exec /opt/spark/bin/spark-submit \
+                --class org.apache.spark.sql.hive.thriftserver.HiveThriftServer2 \
+                --name spark-thrift-server \
+                --conf spark.kubernetes.driver.pod.name="${HOSTNAME}" \
+                --conf spark.driver.host="${fqdn}" \
+                --conf spark.driver.memory=2g \
+                --conf spark.kerberos.principal="hive/${fqdn}@${realm}" \
+                --conf spark.sql.catalog.iceberg.header.x-actor-username=hive \
+                --conf spark.executor.instances=0 \
+                --conf spark.dynamicAllocation.enabled=true \
+                --conf spark.dynamicAllocation.shuffleTracking.enabled=true \
+                --conf spark.dynamicAllocation.minExecutors=0 \
+                --conf spark.dynamicAllocation.initialExecutors=0 \
+                --conf spark.dynamicAllocation.maxExecutors=4 \
+                --conf spark.dynamicAllocation.executorIdleTimeout=120s \
+                --hiveconf hive.server2.thrift.bind.host=0.0.0.0 \
+                --hiveconf hive.server2.thrift.port=10000 \
+                --hiveconf hive.server2.authentication=KERBEROS \
+                --hiveconf hive.server2.authentication.kerberos.principal="hive/${fqdn}@${realm}" \
+                --hiveconf hive.server2.authentication.kerberos.keytab=/opt/spark/keytab/spark.keytab \
+                --hiveconf hive.server2.enable.doAs=false \
+                spark-internal
+          env:
+            - name: SPARK_CONF_DIR
+              value: /opt/spark/conf
+            - name: HADOOP_CONF_DIR
+              value: /opt/spark/conf
+            - name: KRB5_CONFIG
+              value: /etc/krb5.conf
+          ports:
+            - containerPort: 10000
+              name: thrift
+            - containerPort: 4040
+              name: driver-ui
+          readinessProbe:
+            tcpSocket:
+              port: 10000
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 250m
+              memory: 2Gi
+            limits:
+              cpu: "2"
+              memory: 3Gi
+          volumeMounts:
+            - name: spark-conf
+              mountPath: /opt/spark/conf
+              readOnly: true
+            - name: extra-jars
+              mountPath: /opt/spark/extra-jars
+            - name: kerberos-config
+              mountPath: /etc/krb5.conf
+              subPath: krb5.conf
+              readOnly: true
+            - name: keytab
+              mountPath: /opt/spark/keytab
+              readOnly: true
+      volumes:
+        - name: spark-conf
+          configMap:
+            name: spark-conf
+        - name: extra-jars
+          emptyDir: {}
+        - name: hive-jars-list
+          configMap:
+            name: spark-hive-jars
+        - name: kerberos-config
+          configMap:
+            name: kerberos-client
+            items:
+              - key: krb5.conf
+                path: krb5.conf
+        - name: keytab
+          secret:
+            secretName: kerberos-keytabs
+            items:
+              - key: spark-thrift-0.keytab
                 path: spark.keytab
             defaultMode: 0440

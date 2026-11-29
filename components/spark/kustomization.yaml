@@ -8,3 +8,12 @@ resources:
   - rbac.yaml
   - service.yaml
   - statefulset.yaml
+configMapGenerator:
+  - name: spark-hive-jars
+    options:
+      labels:
+        app: spark
+    files:
+      - hive-3.1.3-jars.txt
+generatorOptions:
+  disableNameSuffixHash: true

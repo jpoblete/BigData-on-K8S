@@ -14,6 +14,8 @@ same Iceberg tables. Keep this runbook next to `trino-iceberg-runbook.md`.
 | `spark-history-0` | same file | History Server on `hdfs:///spark-history`. NodePort `31180` (`secure`), `31181` (`warehouse`). |
 | `spark-conf` ConfigMap | `overlays/<profile>/spark/` | `spark-defaults.conf`, a metastore-client-only `hive-site.xml`, and the profile's `core-site.xml` / `hdfs-site.xml`. Also mounted into executors (`spark.kubernetes.hadoop.configMapName`). |
 | Principals | KDC host lists | `spark/spark-client-0.spark-headless.<ns>.svc.cluster.local` and `spark/spark-history-0...`, mapped to the HDFS user `spark`. |
+| `spark-thrift-0` | same file | Spark Thrift Server (HiveServer2 protocol) on `10000`, Kerberos, `doAs=false`. Principal `hive/spark-thrift-0.spark-headless.<ns>.svc.cluster.local`, because Hue reuses the Hive service name. Executors scale 0 to 4 with dynamic allocation. Backs Hue's **Spark SQL** editor. |
+| Hive 3.1.3 client | `components/spark/hive-3.1.3-jars.txt` | 141 JARs (~157 MB) downloaded by the init container into `/opt/spark/extra-jars/hive`. Used for the `spark_catalog` (plain Hive tables). |
 | Iceberg REST catalog | `overlays/<profile>/hivemetastore/` | Served by each metastore on port `9001`, path `/iceberg`. |
 
 `./hiveCtl.sh start <profile> spark` adds the principals to a KDC that predates Spark, syncs the
@@ -36,6 +38,19 @@ SELECT * FROM iceberg.spark_lab.orders.snapshots;
 
 Trino reads the same table as `iceberg.spark_lab.orders`. Create Spark databases under `/user/spark`: the
 Hive warehouse directories are owned by `hive` with mode `755`.
+
+## Plain Hive tables
+
+`spark_catalog` talks to the metastore through the Hive 3.1.3 client
+(`spark.sql.hive.metastore.version=3.1.3`, `spark.sql.hive.metastore.jars=path`), which uses calls that Hive 4
+still serves. It reads and writes non-ACID Hive tables (`SELECT count(*) FROM demo.clickstream`). Hive ACID
+tables stay out of reach: Spark cannot read their delta files.
+
+## Spark SQL in Hue
+
+Hue's `sparksql` interpreter connects to `spark-thrift-0:10000` (`[spark]` in the Hue ConfigMap). Hue
+connects as `hive` and sends `hive.server2.proxy.user`. Queries run as `hive`, because the Thrift Server has
+`doAs=false`. Both catalogs are available: `demo.clickstream` and `iceberg.spark_lab.orders`.
 
 ## Why the REST catalog, not Thrift
 

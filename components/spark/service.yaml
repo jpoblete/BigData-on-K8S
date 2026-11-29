@@ -22,6 +22,8 @@ spec:
       port: 4040
     - name: history
       port: 18080
+    - name: thrift
+      port: 10000
 ---
 # History Server UI. The overlay sets the NodePort, reachable through the bastion.
 apiVersion: v1
@@ -40,3 +42,22 @@ spec:
       port: 18080
       targetPort: 18080
       nodePort: 31180
+---
+# Spark Thrift Server (HiveServer2 protocol) for Hue's Spark SQL editor and beeline.
+apiVersion: v1
+kind: Service
+metadata:
+  name: spark-thrift
+  labels:
+    app: spark
+spec:
+  selector:
+    app: spark
+    role: thrift
+  ports:
+    - name: thrift
+      port: 10000
+      targetPort: 10000
+    - name: driver-ui
+      port: 4040
+      targetPort: 4040
