@@ -21,3 +21,5 @@ impala-catalogd-0.impala-headless.warehouse.svc.cluster.local|impala|impala-cata
 impalad-0.impala-headless.warehouse.svc.cluster.local|impala|impalad-0
 impalad-1.impala-headless.warehouse.svc.cluster.local|impala|impalad-1
 impalad-2.impala-headless.warehouse.svc.cluster.local|impala|impalad-2
+spark-client-0.spark-headless.warehouse.svc.cluster.local|spark|spark-client-0
+spark-history-0.spark-headless.warehouse.svc.cluster.local|spark|spark-history-0

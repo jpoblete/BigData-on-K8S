@@ -3,6 +3,45 @@
 <!-- Author: j.martinez.poblete@gmail.com -->
 <?xml-stylesheet type="text/xsl" href="configuration.xsl"?>
 <configuration>
+      <!-- Copy of the hdfs-site.xml client settings. The Iceberg REST servlet builds its Hadoop configuration
+           from the metastore settings only, so without these it cannot resolve hdfs://nameservice or the
+           NameNode principal. XInclude is not an option: Hive parses hive-site.xml as a restricted resource. -->
+      <property>
+         <name>dfs.nameservices</name>
+         <value>nameservice</value>
+      </property>
+      <property>
+         <name>dfs.ha.namenodes.nameservice</name>
+         <value>nn1</value>
+      </property>
+      <property>
+         <name>dfs.namenode.rpc-address.nameservice.nn1</name>
+         <value>hadoop-namenode-0.hadoop-namenode-headless.secure.svc.cluster.local:8020</value>
+      </property>
+      <property>
+         <name>dfs.namenode.kerberos.principal.nameservice.nn1</name>
+         <value>hdfs/hadoop-namenode-0.hadoop-namenode-headless.secure.svc.cluster.local@SECURE.LAB</value>
+      </property>
+      <property>
+         <name>dfs.client.failover.proxy.provider.nameservice</name>
+         <value>org.apache.hadoop.hdfs.server.namenode.ha.ConfiguredFailoverProxyProvider</value>
+      </property>
+      <property>
+         <name>dfs.namenode.kerberos.principal</name>
+         <value>hdfs/hadoop-namenode-0.hadoop-namenode-headless.secure.svc.cluster.local@SECURE.LAB</value>
+      </property>
+      <property>
+         <name>dfs.block.access.token.enable</name>
+         <value>true</value>
+      </property>
+      <property>
+         <name>dfs.data.transfer.protection</name>
+         <value>authentication</value>
+      </property>
+      <property>
+         <name>dfs.encrypt.data.transfer</name>
+         <value>false</value>
+      </property>
       <property>
          <name>mapred.job.tracker</name>
          <value>local</value>
@@ -216,6 +255,17 @@
       <property>
          <name>hive.llap.daemon.yarn.shuffle.port</name>
          <value>15551</value>
+      </property>
+      <!-- Iceberg REST catalog (http://hivemetastore.secure.svc.cluster.local:9001/iceberg) for Spark. The Hive 2.3
+           Thrift client bundled with Spark calls get_table, which Hive 4 removed. SIMPLE auth trusts the
+           x-actor-username header; the NetworkPolicy limits port 9001 to app=spark pods. -->
+      <property>
+         <name>metastore.catalog.servlet.port</name>
+         <value>9001</value>
+      </property>
+      <property>
+         <name>metastore.catalog.servlet.auth</name>
+         <value>simple</value>
       </property>
       <property>
          <name>metastore.housekeeping.threads.on</name>

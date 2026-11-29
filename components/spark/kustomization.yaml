@@ -1,0 +1,10 @@
+# Usage Notice: This project is not meant for commercial use without permission and proper credit.
+# Author: j.martinez.poblete@gmail.com
+# Spark 3.5 on Kubernetes (client pod + History Server). The overlay sets the namespace and the
+# spark-conf ConfigMap (spark-defaults.conf, hive-site.xml, core-site.xml, hdfs-site.xml).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - rbac.yaml
+  - service.yaml
+  - statefulset.yaml

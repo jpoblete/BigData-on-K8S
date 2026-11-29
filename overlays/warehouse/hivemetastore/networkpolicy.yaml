@@ -1,0 +1,35 @@
+# Usage Notice: This project is not meant for commercial use without permission and proper credit.
+# Author: j.martinez.poblete@gmail.com
+# The Iceberg REST catalog (9001) uses SIMPLE auth, so only Spark pods may reach it.
+# Every other metastore port stays open to the whole cluster, as before.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hivemetastore-iceberg-rest
+  namespace: warehouse
+  labels:
+    app: hivemetastore
+spec:
+  podSelector:
+    matchLabels:
+      app: hivemetastore
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 1
+          endPort: 9000
+        - protocol: TCP
+          port: 9002
+          endPort: 65535
+        - protocol: UDP
+          port: 1
+          endPort: 65535
+    - from:
+        - podSelector:
+            matchLabels:
+              app: spark
+      ports:
+        - protocol: TCP
+          port: 9001

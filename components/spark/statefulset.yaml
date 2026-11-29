@@ -1,0 +1,179 @@
+# Usage Notice: This project is not meant for commercial use without permission and proper credit.
+# Author: j.martinez.poblete@gmail.com
+# spark-client-0: idle edge pod. spark-submit / spark-sql / pyspark run the driver here (client mode),
+# executors are created as pods on demand and deleted when the session ends.
+# spark-history-0: History Server reading event logs from hdfs:///spark-history.
+# Both log in with their own keytab (spark/<pod fqdn>), mapped to the HDFS user "spark".
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: spark-client
+  labels:
+    app: spark
+    role: client
+spec:
+  serviceName: spark-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      app: spark
+      role: client
+  template:
+    metadata:
+      labels:
+        app: spark
+        role: client
+    spec:
+      serviceAccountName: spark
+      securityContext:
+        fsGroup: 185
+      initContainers:
+        - name: iceberg-jars
+          image: curlimages/curl:8.10.1
+          command: ["/bin/sh", "-ec"]
+          args:
+            - >-
+              curl -fsSL -o /jars/iceberg-spark-runtime.jar
+              "https://repo1.maven.org/maven2/org/apache/iceberg/iceberg-spark-runtime-3.5_2.12/${ICEBERG_VERSION}/iceberg-spark-runtime-3.5_2.12-${ICEBERG_VERSION}.jar"
+          env:
+            - name: ICEBERG_VERSION
+              value: "1.12.0"
+          volumeMounts:
+            - name: extra-jars
+              mountPath: /jars
+      containers:
+        - name: spark
+          image: apache/spark:3.5.9-java17-python3
+          command: ["/bin/bash", "-c"]
+          args:
+            - exec sleep infinity
+          env:
+            - name: SPARK_CONF_DIR
+              value: /opt/spark/conf
+            - name: HADOOP_CONF_DIR
+              value: /opt/spark/conf
+            - name: KRB5_CONFIG
+              value: /etc/krb5.conf
+            - name: PATH
+              value: /opt/spark/bin:/opt/java/openjdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "2"
+              memory: 3Gi
+          volumeMounts:
+            - name: spark-conf
+              mountPath: /opt/spark/conf
+              readOnly: true
+            - name: extra-jars
+              mountPath: /opt/spark/extra-jars
+            - name: kerberos-config
+              mountPath: /etc/krb5.conf
+              subPath: krb5.conf
+              readOnly: true
+            - name: keytab
+              mountPath: /opt/spark/keytab
+              readOnly: true
+      volumes:
+        - name: spark-conf
+          configMap:
+            name: spark-conf
+        - name: extra-jars
+          emptyDir: {}
+        - name: kerberos-config
+          configMap:
+            name: kerberos-client
+            items:
+              - key: krb5.conf
+                path: krb5.conf
+        - name: keytab
+          secret:
+            secretName: kerberos-keytabs
+            items:
+              - key: spark-client-0.keytab
+                path: spark.keytab
+            defaultMode: 0440
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: spark-history
+  labels:
+    app: spark
+    role: history
+spec:
+  serviceName: spark-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      app: spark
+      role: history
+  template:
+    metadata:
+      labels:
+        app: spark
+        role: history
+    spec:
+      serviceAccountName: spark
+      securityContext:
+        fsGroup: 185
+      containers:
+        - name: spark
+          image: apache/spark:3.5.9-java17-python3
+          command: ["/opt/spark/bin/spark-class"]
+          args: ["org.apache.spark.deploy.history.HistoryServer"]
+          env:
+            - name: SPARK_CONF_DIR
+              value: /opt/spark/conf
+            - name: HADOOP_CONF_DIR
+              value: /opt/spark/conf
+            - name: SPARK_NO_DAEMONIZE
+              value: "true"
+            - name: SPARK_DAEMON_MEMORY
+              value: 768m
+          ports:
+            - containerPort: 18080
+              name: http
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 18080
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          volumeMounts:
+            - name: spark-conf
+              mountPath: /opt/spark/conf
+              readOnly: true
+            - name: kerberos-config
+              mountPath: /etc/krb5.conf
+              subPath: krb5.conf
+              readOnly: true
+            - name: keytab
+              mountPath: /opt/spark/keytab
+              readOnly: true
+      volumes:
+        - name: spark-conf
+          configMap:
+            name: spark-conf
+        - name: kerberos-config
+          configMap:
+            name: kerberos-client
+            items:
+              - key: krb5.conf
+                path: krb5.conf
+        - name: keytab
+          secret:
+            secretName: kerberos-keytabs
+            items:
+              - key: spark-history-0.keytab
+                path: spark.keytab
+            defaultMode: 0440

@@ -554,6 +554,55 @@ function ensureImpalaKeytabs(){
    done
    HIVECTL_KRB5_RESYNC_KEYTABS=1 ensureKerberosKeytabSecret "${namespace}"
 }
+# Spark principals (spark/<pod fqdn> for spark-client-0 and spark-history-0) from the host list,
+# added to a KDC provisioned before Spark existed.
+function ensureSparkKeytabs(){
+   local namespace="$1"
+   local attempt=0
+   local realm=""
+   local pod=""
+   local missing=0
+
+   realm="$(echo "${namespace}" | tr '[:lower:]' '[:upper:]').LAB"
+   for pod in spark-client-0 spark-history-0; do
+      if [ -z "$(kubectl get secret kerberos-keytabs -n "${namespace}" -o jsonpath="{.data.${pod}\.keytab}" 2>/dev/null)" ]; then
+         missing=1
+      fi
+   done
+   [ "${missing}" = "1" ] || return 0
+   waitForReady "${namespace}" "krb5kdc" || return 1
+   if ! kubectl exec -n "${namespace}" krb5kdc-0 -- test -f /var/lib/krb5kdc/keytabs/spark-history-0.keytab 2>/dev/null; then
+      echo "Adding Spark principals to the ${namespace} KDC ..."
+      applyOverlayKustomize "./overlays/${namespace}/krb5kdc/" >/dev/null || return 1
+      until kubectl exec -n "${namespace}" krb5kdc-0 -- grep -q '|spark-history-0$' /config/secure-lab-hosts.list 2>/dev/null; do
+         attempt=$((attempt + 1))
+         if [ "${attempt}" -ge 60 ]; then
+            echo "krb5kdc-0 did not pick up the Spark hosts in /config/secure-lab-hosts.list"
+            return 1
+         fi
+         sleep 5
+      done
+      kubectl exec -n "${namespace}" krb5kdc-0 -- env KRB5_REALM="${realm}" \
+         bash /config/provision-host-keytabs.sh >/dev/null || return 1
+   fi
+   HIVECTL_KRB5_RESYNC_KEYTABS=1 ensureKerberosKeytabSecret "${namespace}"
+}
+# HDFS paths for Spark: event logs (sticky, world-writable) and the spark user's home.
+function ensureSparkHdfsDirs(){
+   local namespace="$1"
+
+   # shellcheck disable=SC2016
+   kubectl exec hadoop-namenode-0 -n "${namespace}" -- bash -c '
+      export KRB5CCNAME=/tmp/krb5cc_spark_setup
+      kinit -kt /home/hadoop/host-service.keytab "hdfs/$(hostname -f)@${KRB5_REALM}" || exit 1
+      hdfs dfs -mkdir -p /spark-history /user/spark &&
+      hdfs dfs -chown spark:supergroup /spark-history /user/spark &&
+      hdfs dfs -chmod 1777 /spark-history
+      rc=$?
+      kdestroy >/dev/null 2>&1
+      exit ${rc}
+   ' || { echo "Cannot create the Spark HDFS directories in ${namespace}" >&2; return 1; }
+}
 # Add admin-password to an existing secret (clusters created before the admin OS user).
 function ensureAdminSecrets(){
    local namespace="$1"
@@ -718,6 +767,10 @@ function overlayWebUiNodePort(){
       trino)
          # Trino coordinator UI (NodePort 30080, served by the coordinator; reachable via the bastion)
          np="$(kubectl get svc trino -n "${namespace}" -o jsonpath='{.spec.ports[?(@.name=="http")].nodePort}' 2>/dev/null)"
+         ;;
+      spark)
+         # Spark History Server UI (secure 31180, warehouse 31181)
+         np="$(kubectl get svc spark-history -n "${namespace}" -o jsonpath='{.spec.ports[?(@.name=="http")].nodePort}' 2>/dev/null)"
          ;;
       hive)
          # standalone profile: Service hiveserver2 (all-in-one StatefulSet app=hive)
@@ -1115,6 +1168,11 @@ function startOverlay(){
                   impala)
                      ensureKerberosKeytabSecret "${namespace}" || return 1
                      ensureImpalaKeytabs "${namespace}" || return 1
+                     ;;
+                  spark)
+                     ensureKerberosKeytabSecret "${namespace}" || return 1
+                     ensureSparkKeytabs "${namespace}" || return 1
+                     ensureSparkHdfsDirs "${namespace}" || return 1
                      ;;
                esac
             fi
@@ -2697,10 +2755,10 @@ function startStack(){
          if [ "${HIVECTL_SECURE_RANGER:-0}" = "1" ]; then
             components+=(ranger)
          fi
-         components+=(zookeeper hivemetastore llapdaemon hiveserver2 impala hue)
+         components+=(zookeeper hivemetastore llapdaemon hiveserver2 impala spark hue)
          ;;
       warehouse)
-         # Startup order: KDC -> ZooKeeper/Hadoop -> Cassandra ring + trino DC -> MySQL/Postgres/Oracle -> Ranger -> HMS -> LLAP -> HS2 -> Impala -> Trino -> Hue
+         # Startup order: KDC -> ZooKeeper/Hadoop -> Cassandra ring + trino DC -> MySQL/Postgres/Oracle -> Ranger -> HMS -> LLAP -> HS2 -> Impala -> Trino -> Spark -> Hue
          ensureKrb5Secrets "${namespace}" || return 1
          ensureHueSecrets "${namespace}" || return 1
          ensureAdminSecrets "${namespace}" || return 1
@@ -2708,7 +2766,7 @@ function startStack(){
          if [ "${HIVECTL_WAREHOUSE_RANGER:-1}" = "1" ]; then
             components+=(ranger)
          fi
-         components+=(hivemetastore llapdaemon hiveserver2 impala trino hue)
+         components+=(hivemetastore llapdaemon hiveserver2 impala trino spark hue)
          ;;
       *)
          components=(hadoop mysql hivemetastore hiveserver2)
@@ -2762,7 +2820,7 @@ function stopStack(){
          components=(hue hiveserver2 llapdaemon hivemetastore zookeeper mysql hadoop)
          ;;
       secure)
-         components=(hue impala hiveserver2 llapdaemon hivemetastore zookeeper)
+         components=(hue spark impala hiveserver2 llapdaemon hivemetastore zookeeper)
          overlayActive "secure_ranger"
          if [ $? -eq 0 ]; then
             components+=(ranger)
@@ -2770,8 +2828,8 @@ function stopStack(){
          components+=(mysql hadoop-namenode krb5kdc)
          ;;
       warehouse)
-         # Reverse of startStack: Hue -> Trino -> Impala -> HS2 -> LLAP -> HMS -> Ranger -> Oracle/Postgres/MySQL -> Cassandra -> Hadoop/ZK -> KDC
-         components=(hue trino impala hiveserver2 llapdaemon hivemetastore)
+         # Reverse of startStack: Hue -> Spark -> Trino -> Impala -> HS2 -> LLAP -> HMS -> Ranger -> Oracle/Postgres/MySQL -> Cassandra -> Hadoop/ZK -> KDC
+         components=(hue spark trino impala hiveserver2 llapdaemon hivemetastore)
          overlayActive "warehouse_ranger"
          if [ $? -eq 0 ]; then
             components+=(ranger)

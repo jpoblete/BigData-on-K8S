@@ -1,0 +1,29 @@
+# Usage Notice: This project is not meant for commercial use without permission and proper credit.
+# Author: j.martinez.poblete@gmail.com
+# Spark client + History Server for the warehouse profile (Kerberos, Hive Metastore, Iceberg catalog).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: warehouse
+resources:
+  - ../../../components/spark
+patches:
+  - patch: |-
+      - op: replace
+        path: /spec/ports/0/nodePort
+        value: 31181
+    target:
+      kind: Service
+      name: spark-history
+configMapGenerator:
+  - name: spark-conf
+    options:
+      labels:
+        app: spark
+    files:
+      - spark-defaults.conf
+      - hive-site.xml
+      - log4j2.properties
+      - core-site.xml=../hivemetastore/core-site.xml
+      - hdfs-site.xml=../hivemetastore/hdfs-site.xml
+generatorOptions:
+  disableNameSuffixHash: true

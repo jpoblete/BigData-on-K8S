@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?xml-stylesheet type="text/xsl" href="configuration.xsl"?>
+<!--
+  Usage Notice: This project is not meant for commercial use without permission and proper credit.
+  Author: j.martinez.poblete@gmail.com
+  Metastore client settings only (Spark never talks to the metastore database directly).
+-->
+<configuration>
+   <property>
+      <name>hive.metastore.uris</name>
+      <value>thrift://hivemetastore-0.hivemetastore-headless.secure.svc.cluster.local:9083,thrift://hivemetastore-1.hivemetastore-headless.secure.svc.cluster.local:9083</value>
+   </property>
+   <property>
+      <name>hive.metastore.sasl.enabled</name>
+      <value>true</value>
+   </property>
+   <property>
+      <name>hive.metastore.kerberos.principal</name>
+      <value>hive/_HOST@SECURE.LAB</value>
+   </property>
+   <property>
+      <name>hive.metastore.warehouse.dir</name>
+      <value>/warehouse/tablespace/managed/hive</value>
+   </property>
+</configuration>

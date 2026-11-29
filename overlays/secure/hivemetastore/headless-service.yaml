@@ -17,3 +17,7 @@ spec:
       targetPort: 9083
       name: thrift
       protocol: TCP
+    - port: 9001
+      targetPort: 9001
+      name: iceberg-rest
+      protocol: TCP

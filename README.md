@@ -71,6 +71,16 @@ The **`warehouse`** profile now has two SQL engines next to Hive. Both use the s
 
 Details: [warehouse profile, Impala section](docs/warehouse-profile.md#impala) · [operations notes](docs/operations-notes.md).
 
+### Spark: Iceberg reads and writes on the shared tables
+
+- **Spark 3.5.9 on Kubernetes**, no YARN. `spark-client-0` is an idle edge pod: `spark-sql`, `spark-submit`, and `pyspark` run the driver there (client mode), and executors are pods created per session and deleted when it ends.
+- **History Server** (`spark-history-0`) reads event logs from `hdfs:///spark-history`. UI on NodePort `31181` (`warehouse`) and `31180` (`secure`).
+- **Iceberg 1.12** through the metastore's built-in **Iceberg REST catalog** (port `9001`). Spark's bundled Hive 2.3 Thrift client cannot load tables from a Hive 4 metastore (`Invalid method name: 'get_table'`), so the `iceberg` catalog does not use Thrift. Tables written by Spark are read by Hive, Trino, and Impala, and the other way round.
+- **Security:** HDFS access uses Kerberos (`spark/<pod fqdn>`, delegation tokens for executors). The REST catalog uses SIMPLE auth (the `x-actor-username` header), so a NetworkPolicy limits port `9001` to `app=spark` pods.
+- **In both `secure` and `warehouse`:** `./hiveCtl.sh start <profile> spark` adds the Spark principals to a running KDC and creates the HDFS directories.
+
+Details: [Spark and Iceberg runbook](docs/spark-iceberg.md).
+
 ## Performance: LLAP, ACID, and a real cluster
 
 End-to-end **benchmarks** on Kubernetes with **Kerberos** (`secure` profile):

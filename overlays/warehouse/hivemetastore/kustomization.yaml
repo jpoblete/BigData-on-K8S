@@ -5,11 +5,23 @@ kind: Kustomization
 resources:  
   - serviceaccount.yaml
   - headless-service.yaml
+  - networkpolicy.yaml
   - ../../../base
 #
 # Namespace adjustments
 #
 patches:
+  - patch: |-
+      - op: add
+        path: /spec/ports/-
+        value:
+          port: 9001
+          targetPort: 9001
+          name: iceberg-rest
+          protocol: TCP
+    target:
+      kind: Service
+      name: hivemetastore
   - path: kerberos-mounts.yaml
   - path: probes-kerberos.yaml
   - patch: |-
