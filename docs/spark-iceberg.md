@@ -50,7 +50,9 @@ tables stay out of reach: Spark cannot read their delta files.
 
 Hue's `sparksql` interpreter connects to `spark-thrift-0:10000` (`[spark]` in the Hue ConfigMap). Hue
 connects as `hive` and sends `hive.server2.proxy.user`. Queries run as `hive`, because the Thrift Server has
-`doAs=false`. Both catalogs are available: `demo.clickstream` and `iceberg.spark_lab.orders`.
+`doAs=false`. `spark_catalog` is Iceberg's `SparkSessionCatalog`: bare names load Iceberg tables through the REST catalog and
+plain Hive tables through the Hive 3.1.3 client. That makes every table in Hue's table browser (which only lists
+`spark_catalog`) queryable without the `iceberg.` prefix.
 
 ## Why the REST catalog, not Thrift
 

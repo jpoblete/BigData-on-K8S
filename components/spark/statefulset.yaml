@@ -246,6 +246,7 @@ spec:
                 --conf spark.driver.memory=2g \
                 --conf spark.kerberos.principal="hive/${fqdn}@${realm}" \
                 --conf spark.sql.catalog.iceberg.header.x-actor-username=hive \
+                --conf spark.sql.catalog.spark_catalog.header.x-actor-username=hive \
                 --conf spark.executor.instances=0 \
                 --conf spark.dynamicAllocation.enabled=true \
                 --conf spark.dynamicAllocation.shuffleTracking.enabled=true \
