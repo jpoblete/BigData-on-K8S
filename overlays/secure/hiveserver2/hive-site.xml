@@ -313,4 +313,12 @@
          <name>hive.datasource.maxLifetime</name>
          <value>1680000</value>
       </property>
+      <property>
+         <name>hive.query.history.enabled</name>
+         <value>true</value>
+      </property>
+      <property>
+         <name>hive.query.history.flush.interval.seconds</name>
+         <value>60</value>
+      </property>
 </configuration>

@@ -10,7 +10,7 @@ is only partly available here.
 
 | Engine | Hue editor history | Hue **Jobs** section | Where the details live |
 |---|---|---|---|
-| Hive | Yes | No Hive tab (needs Cloudera's Query Processor) | `sys.query_history` (Iceberg table, `warehouse`), HiveServer2 web UI |
+| Hive | Yes | No Hive tab (needs Cloudera's Query Processor) | `sys.query_history` (Iceberg table), HiveServer2 web UI |
 | Impala | Yes | **Queries** tab works | Impala daemon web UI (`25000`) |
 | Spark | Yes | No (Hue only finds Spark through YARN or Livy) | Spark History Server, live Thrift Server UI (`4040`) |
 | Trino | Yes | No | Trino web UI (NodePort `30080`), `system.runtime.queries` |
@@ -51,8 +51,8 @@ releases), not Spark or Trino.
 
 ## Hive 4 query history (the open-source replacement)
 
-Hive 4 records every query itself, in the Iceberg table `sys.query_history`. It is on in `warehouse`
-(`overlays/warehouse/hiveserver2/hive-site.xml`):
+Hive 4 records every query itself, in the Iceberg table `sys.query_history`. It is on in `secure` and `warehouse`
+(`overlays/<profile>/hiveserver2/hive-site.xml`):
 
 ```xml
 hive.query.history.enabled              = true
@@ -74,9 +74,6 @@ LIMIT 50;
 | Content | SQL, user, timings, visual plan, Tez counters | SQL, user, state, timings, and more per-query columns (`DESCRIBE sys.query_history`) |
 | View in Hue | Jobs > Queries > Hive | SQL from any editor; save it as a query |
 | Other engines | No | Trino, Impala, and Spark can read it (it is an Iceberg table) |
-
-`secure` does not enable it; add the two properties to `overlays/secure/hiveserver2/hive-site.xml` and
-restart HiveServer2 to get the same table there.
 
 ## Spark
 
