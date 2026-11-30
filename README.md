@@ -85,7 +85,7 @@ Details: [warehouse profile, Impala section](docs/warehouse-profile.md#impala) �
 - **Security:** HDFS access uses Kerberos (`spark/<pod fqdn>`, delegation tokens for executors). The REST catalog uses SIMPLE auth (the `x-actor-username` header), so a NetworkPolicy limits port `9001` to `app=spark` pods.
 - **Start:** `./hiveCtl.sh start <profile> spark` adds the Spark principals to a running KDC and creates the HDFS directories.
 
-Details: [Spark and Iceberg runbook](docs/spark-iceberg.md).
+Details: [Spark and Iceberg runbook](docs/spark-iceberg.md). Where each engine's query history lives: [Tracking queries from Hue](docs/hue-query-tracking.md).
 
 ## Performance: LLAP, ACID, and a real cluster
 
@@ -107,6 +107,7 @@ Read **Profiles** in order (simplest first). UIs and kind setup are grouped unde
 - [Prerequisites](#prerequisites) · [Hardware](#hardware-requirements)
 - [**Profiles**](#profiles) — `standalone` → `mini` → `llap` → `secure` → `warehouse`
 - [**Secure profile (detailed)**](docs/secure-profile.md) — Kerberos ZK, Tez jar cache, disk, smoke tests
+- [**Tracking queries from Hue**](docs/hue-query-tracking.md) — editor history, Jobs section, Hive `sys.query_history`, and why Cloudera's Query Processor is not available
 - [**Warehouse profile**](docs/warehouse-profile.md) — secure stack + Cassandra + Trino + Impala + custom Hue
 - [Browser UIs & kind (all Hue profiles)](#browser-uis-and-kind-standalone--mini--llap--secure--warehouse)
 - [Data safety](#data-safety) · [Bootstrap model](#bootstrap-model) · [Lab OS users](#lab-os-users-supergroup)
