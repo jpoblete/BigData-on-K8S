@@ -15,7 +15,7 @@ same Iceberg tables. Keep this runbook next to `trino-iceberg-runbook.md`.
 | `spark-conf` ConfigMap | `overlays/<profile>/spark/` | `spark-defaults.conf`, a metastore-client-only `hive-site.xml`, and the profile's `core-site.xml` / `hdfs-site.xml`. Also mounted into executors (`spark.kubernetes.hadoop.configMapName`). |
 | Principals | KDC host lists | `spark/spark-client-0.spark-headless.<ns>.svc.cluster.local` and `spark/spark-history-0...`, mapped to the HDFS user `spark`. |
 | `spark-thrift-0` | same file | Spark Thrift Server (HiveServer2 protocol) on `10000`, Kerberos, `doAs=false`. Principal `hive/spark-thrift-0.spark-headless.<ns>.svc.cluster.local`, because Hue reuses the Hive service name. Executors scale 0 to 4 with dynamic allocation. Backs Hue's **Spark SQL** editor. |
-| Hive 3.1.3 client | `components/spark/hive-3.1.3-jars.txt` | 141 JARs (~157 MB) downloaded by the init container into `/opt/spark/extra-jars/hive`. Used for the `spark_catalog` (plain Hive tables). |
+| Hive 3.1.3 client | `components/spark/hive-3.1.3-jars.txt` | 141 JARs (~157 MB) plus `iceberg-hive-runtime` 1.6.1, downloaded by the init container into `/opt/spark/extra-jars/hive`. Used by `spark_catalog` for plain Hive tables. |
 | Iceberg REST catalog | `overlays/<profile>/hivemetastore/` | Served by each metastore on port `9001`, path `/iceberg`. |
 
 `./hiveCtl.sh start <profile> spark` adds the principals to a KDC that predates Spark, syncs the
@@ -39,20 +39,48 @@ SELECT * FROM iceberg.spark_lab.orders.snapshots;
 Trino reads the same table as `iceberg.spark_lab.orders`. Create Spark databases under `/user/spark`: the
 Hive warehouse directories are owned by `hive` with mode `755`.
 
-## Plain Hive tables
+## Catalogs and table names
 
-`spark_catalog` talks to the metastore through the Hive 3.1.3 client
-(`spark.sql.hive.metastore.version=3.1.3`, `spark.sql.hive.metastore.jars=path`), which uses calls that Hive 4
-still serves. It reads and writes non-ACID Hive tables (`SELECT count(*) FROM demo.clickstream`). Hive ACID
-tables stay out of reach: Spark cannot read their delta files.
+Spark has two catalogs over the same metastore, so both list the same databases and tables:
+
+| Catalog | Implementation | Loads |
+|---|---|---|
+| `spark_catalog` (default) | Iceberg `SparkSessionCatalog` | Iceberg tables through the REST catalog; everything else through the Hive 3.1.3 client. |
+| `iceberg` | Iceberg `SparkCatalog`, `type=rest` | Iceberg tables only. |
+
+So these return the same rows:
+
+```sql
+SELECT count(*) FROM default.iceberg_orc_3_1;          -- bare name, Iceberg table
+SELECT count(*) FROM iceberg.default.iceberg_orc_3_1;  -- explicit catalog
+SELECT count(*) FROM demo.clickstream;                 -- plain Hive table (Hive 3.1.3 client)
+```
+
+What to expect:
+
+- **Plain (non-ACID) Hive tables:** read and write. The Hive 3.1.3 client uses metastore calls that Hive 4
+  still serves; Spark's bundled Hive 2.3 client does not.
+- **Hive ACID tables:** not readable. Spark cannot read their delta files; use Hive, Trino, or Impala.
+- **Iceberg tables:** read, write, `MERGE`, metadata tables (`.snapshots`, `.history`) in either catalog.
+  Create new Iceberg tables with `USING iceberg`.
+- **Table listings** (`SHOW TABLES`, Hue's table browser) go through the Hive 3.1.3 client even for Iceberg
+  tables. It needs `HiveIcebergStorageHandler` on its classpath, which only `iceberg-hive-runtime` 1.6.1 (the
+  last release) provides. It is loaded inside the Hive client only; queries use the Iceberg 1.12 runtime.
 
 ## Spark SQL in Hue
 
-Hue's `sparksql` interpreter connects to `spark-thrift-0:10000` (`[spark]` in the Hue ConfigMap). Hue
-connects as `hive` and sends `hive.server2.proxy.user`. Queries run as `hive`, because the Thrift Server has
-`doAs=false`. `spark_catalog` is Iceberg's `SparkSessionCatalog`: bare names load Iceberg tables through the REST catalog and
-plain Hive tables through the Hive 3.1.3 client. That makes every table in Hue's table browser (which only lists
-`spark_catalog`) queryable without the `iceberg.` prefix.
+Hue's **Spark SQL** editor (`sparksql` interpreter, `interface=hiveserver2`) connects to
+`spark-thrift-0.spark-headless.<ns>.svc.cluster.local:10000` (`[spark]` in the Hue ConfigMap, `use_sasl=true`).
+
+- **Identity:** Hue authenticates as `hive` and sends `hive.server2.proxy.user`. The Thrift Server has
+  `doAs=false`, so every query runs as `hive`, whoever is logged into Hue.
+- **Left panel:** lists the databases of `spark_catalog` only. Hue has no catalog switcher for HiveServer2
+  connections, so **there is no `iceberg` entry**. That is expected: Iceberg tables appear under their
+  databases (`default.iceberg_orc_3_1`, `spark_lab.orders`) and open with their bare names.
+- **First query** after a quiet period takes longer: the Thrift Server keeps no executors when idle
+  (dynamic allocation 0 to 4, 120 s idle timeout) and starts executor pods on demand.
+- **Errors** appear in the Hue result pane with the Spark stack trace; the full log is
+  `kubectl logs -n <ns> spark-thrift-0 -c spark`.
 
 ## Why the REST catalog, not Thrift
 
@@ -86,6 +114,13 @@ operations itself, as the user from the request.
 | `Invalid method name: 'get_table'` | Spark's Hive 2.3 client against Hive 4. | Iceberg REST catalog. |
 | REST: `Failed to specify server's Kerberos principal name`, `DestHost:destPort nameservice:8020` | The servlet builds its Hadoop configuration from the metastore settings only, without `hdfs-site.xml`. | The HDFS client settings are copied into the metastore `hive-site.xml`. |
 | `Could not initialize class ...messaging.MessageBuilder` on every DDL | An `<xi:include>` in `hive-site.xml`: Hive parses it as a restricted resource, where XInclude is refused. | Do not use XInclude in `hive-site.xml`; copy the properties. |
+| `Error in loading storage handler.org.apache.iceberg.mr.hive.HiveIcebergStorageHandler` on a bare table name | `spark_catalog` was the plain Hive session catalog, which cannot load Iceberg tables. | `spark_catalog` is `SparkSessionCatalog` (Iceberg first, Hive fallback). |
+| Same error on `GET_TABLES` in Hue's table browser | Table listings use the Hive 3.1.3 client, which instantiates each table's storage handler. | `iceberg-hive-runtime` 1.6.1 in the Hive client JARs. |
+| `spark.sql.hive.metastore.jars=maven` fails to download | Spark ignores `spark.jars.ivy` for this, and the image's home directory is not writable. | Fixed JAR list (`hive-3.1.3-jars.txt`) downloaded by the init container. |
+| Thrift Server starts two executors at boot | Default `spark.executor.instances`. | `spark.executor.instances=0` with dynamic allocation. |
+| `Timed out waiting ... for [Pod] with name:[spark-thrift-0]` once at startup | The driver waits for its own pod to be Ready, but readiness depends on port `10000`, which opens later. | Harmless; ignore. |
+| `Expected state FINISHED, but found RUNNING` in the Thrift log | A client fetched results before the query ended. | Harmless; the client retries. |
+| `kustomize build overlays/<profile>/spark`: file `...core-site.xml` is not in or below the overlay | `spark-conf` reuses the metastore's `core-site.xml` and `hdfs-site.xml`. | Use `hiveCtl.sh`, or `kustomize build --load-restrictor LoadRestrictionsNone`. |
 | Spark pods start but cannot reach the metastore | Port `9001` from a pod without `app=spark`. | Expected; see the NetworkPolicy. |
 
 Metastore logs are in `/opt/hive/log/hivemetastore-*.log` inside the pod, not in `kubectl logs`.

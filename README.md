@@ -43,7 +43,7 @@ The manifests intentionally complete the images at pod startup by installing sma
 
 ## What's New (November 2026)
 
-The **`warehouse`** profile now has two SQL engines next to Hive. Both use the same Kerberized Hive Metastore and HDFS, so Hive, Trino, and Impala see the same tables. Both have an editor in Hue.
+The **`warehouse`** profile now has Trino and Impala next to Hive, and **Spark** runs in both `secure` and `warehouse`. All engines use the same Kerberized Hive Metastore and HDFS, so Hive, Trino, Impala, and Spark see the same tables, and each has an editor in Hue.
 
 ### Trino: one engine for the lake and the databases
 
@@ -71,15 +71,19 @@ The **`warehouse`** profile now has two SQL engines next to Hive. Both use the s
 
 Details: [warehouse profile, Impala section](docs/warehouse-profile.md#impala) · [operations notes](docs/operations-notes.md).
 
-### Spark: Iceberg reads and writes on the shared tables
+### Spark: Iceberg and Hive tables, plus a Spark SQL editor in Hue
 
-- **Spark 3.5.9 on Kubernetes**, no YARN. `spark-client-0` is an idle edge pod: `spark-sql`, `spark-submit`, and `pyspark` run the driver there (client mode), and executors are pods created per session and deleted when it ends.
+- **Spark 3.5.9 on Kubernetes**, no YARN, in `secure` and `warehouse`. `spark-client-0` is an idle edge pod: `spark-sql`, `spark-submit`, and `pyspark` run the driver there (client mode), and executors are pods created per session and deleted when it ends.
+- **Spark Thrift Server** (`spark-thrift-0:10000`, Kerberos) backs Hue's new **Spark SQL** editor. Its executors scale to zero when idle, so the first query after a pause takes a few seconds longer.
+- **One namespace for all tables.** Bare names work for both table types: `SELECT * FROM default.iceberg_orc_3_1` (Iceberg) and `SELECT * FROM demo.clickstream` (plain Hive). Iceberg tables load through the metastore's **Iceberg REST catalog** (port `9001`); plain Hive tables through a **Hive 3.1.3** metastore client. The `iceberg.` prefix also works.
+- **Iceberg 1.12:** read, write, `MERGE`, snapshots. Tables written by Spark are read by Hive, Trino, and Impala, and the other way round.
 - **History Server** (`spark-history-0`) reads event logs from `hdfs:///spark-history`. UI on NodePort `31181` (`warehouse`) and `31180` (`secure`).
-- **Iceberg 1.12** through the metastore's built-in **Iceberg REST catalog** (port `9001`). Spark's bundled Hive 2.3 Thrift client cannot load tables from a Hive 4 metastore (`Invalid method name: 'get_table'`), so the `iceberg` catalog does not use Thrift. Tables written by Spark are read by Hive, Trino, and Impala, and the other way round.
-- **Plain Hive tables** use a Hive 3.1.3 metastore client (JARs downloaded at pod start). Hive ACID tables are not readable from Spark.
-- **Spark Thrift Server** (`spark-thrift-0:10000`, Kerberos) backs Hue's **Spark SQL** editor. Its executors scale to zero when idle.
+- **Expectations:**
+  - Hue's Spark SQL panel lists Spark's default catalog only, so there is **no separate `iceberg` entry**; Iceberg tables appear under their databases.
+  - **Hive ACID tables are not readable from Spark**; use Hive, Trino, or Impala for them.
+  - Queries from Hue run as `hive` (the Thrift Server does not impersonate the Hue user).
 - **Security:** HDFS access uses Kerberos (`spark/<pod fqdn>`, delegation tokens for executors). The REST catalog uses SIMPLE auth (the `x-actor-username` header), so a NetworkPolicy limits port `9001` to `app=spark` pods.
-- **In both `secure` and `warehouse`:** `./hiveCtl.sh start <profile> spark` adds the Spark principals to a running KDC and creates the HDFS directories.
+- **Start:** `./hiveCtl.sh start <profile> spark` adds the Spark principals to a running KDC and creates the HDFS directories.
 
 Details: [Spark and Iceberg runbook](docs/spark-iceberg.md).
 
@@ -97,7 +101,7 @@ Full methodology, SQL, and tables: **[docs/benchmark-llap-acid-2026-11.md](docs/
 
 Read **Profiles** in order (simplest first). UIs and kind setup are grouped under **[Browser UIs & kind](#browser-uis-and-kind-standalone--mini--llap--secure--warehouse)**.
 
-- [**What's New (Nov 2026)**](#whats-new-november-2026) — Trino and Impala in `warehouse`
+- [**What's New (Nov 2026)**](#whats-new-november-2026) — Trino and Impala in `warehouse`; Spark, Spark SQL in Hue, and Iceberg in `secure` and `warehouse`
 - [**LLAP & ACID benchmark (Nov 2026)**](docs/benchmark-llap-acid-2026-11.md) — **real-cluster** timings: analytical + transactional workloads
 - [Images by profile](#images-by-profile)
 - [Prerequisites](#prerequisites) · [Hardware](#hardware-requirements)
