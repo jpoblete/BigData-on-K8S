@@ -914,6 +914,19 @@ do_push() {
    return "${archive_status}"
 }
 
+# The startup kinit ticket expires after a day: renew a valid ticket, or kinit from the host keytab once expired
+# (or not renewable).
+refresh_kerberos_ticket() {
+   local keytab="/home/hive/host-service.keytab"
+
+   [ "${HIVE_KERBEROS:-0}" = "1" ] && [ -f "${keytab}" ] || return 0
+   if klist -s 2>/dev/null && kinit -R 2>/dev/null; then
+      return 0
+   fi
+   kinit -kt "${keytab}" "hive/$(hostname -f)@${KRB5_REALM:-SECURE.LAB}" \
+      || echo "hdfs-log-sync: kinit from ${keytab} failed" >&2
+}
+
 run_locked() {
    if command -v flock >/dev/null 2>&1; then
       (
@@ -929,6 +942,7 @@ push() {
    if [ -z "${HIVE_LOG_HDFS_BASE}" ]; then
       return 0
    fi
+   refresh_kerberos_ticket
    run_locked do_push
 }
 
@@ -989,6 +1003,7 @@ restore() {
    if [ -z "${HIVE_LOG_HDFS_BASE}" ]; then
       return 0
    fi
+   refresh_kerberos_ticket
    run_locked do_restore
 }
 
