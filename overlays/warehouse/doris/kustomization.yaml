@@ -1,0 +1,24 @@
+# Usage Notice: This project is not meant for commercial use without permission and proper credit.
+# Author: j.martinez.poblete@gmail.com
+# Apache Doris (1 FE, 3 BE) for the warehouse profile. The operator (operator/, cluster-scoped, namespace doris)
+# has no kustomization of its own: hiveCtl applies it server-side before this overlay (the CRD is too large
+# for client-side apply).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: warehouse
+resources:
+  - doriscluster.yaml
+configMapGenerator:
+  - name: doris-fe-conf
+    files:
+      - fe.conf
+  - name: doris-be-conf
+    files:
+      - be.conf
+  - name: doris-catalogs
+    files:
+      - catalogs.sql
+generatorOptions:
+  disableNameSuffixHash: true
+  labels:
+    app: doris

@@ -1,0 +1,77 @@
+# Usage Notice: This project is not meant for commercial use without permission and proper credit.
+# Author: j.martinez.poblete@gmail.com
+# Apache Doris 4.1.5 (1 FE, 3 BE) managed by the Doris Operator, evaluated as a Trino alternative.
+# Kerberos: every FE/BE mounts Secret doris-keytab (doris.keytab, principal
+# doris/doris.warehouse.svc.cluster.local@WAREHOUSE.LAB) at /etc/keytab for the hive/iceberg catalogs.
+# authSecret is patched in by hiveCtl after the doris_admin user exists (it must not be set on first boot).
+apiVersion: doris.selectdb.com/v1
+kind: DorisCluster
+metadata:
+  name: doris
+  namespace: warehouse
+  labels:
+    app: doris
+spec:
+  kerberosInfo:
+    krb5ConfigMap: kerberos-client
+    keytabSecretName: doris-keytab
+    keytabPath: /etc/keytab
+  feSpec:
+    replicas: 1
+    image: apache/doris:fe-4.1.5
+    podLabels:
+      app: doris
+      role: fe
+    requests:
+      cpu: "1"
+      memory: 4Gi
+    limits:
+      cpu: "2"
+      memory: 6Gi
+    configMapInfo:
+      configMapName: doris-fe-conf
+      resolveKey: fe.conf
+    persistentVolumes:
+      # FE refuses to start with less than 5Gi of metadata space.
+      - mountPath: /opt/apache-doris/fe/doris-meta
+        name: fe-meta
+        persistentVolumeClaimSpec:
+          storageClassName: hive-on-k8s-local-path
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests:
+              storage: 10Gi
+  beSpec:
+    replicas: 3
+    image: apache/doris:be-4.1.5
+    podLabels:
+      app: doris
+      role: be
+    requests:
+      cpu: "2"
+      memory: 6Gi
+    limits:
+      cpu: "4"
+      memory: 8Gi
+    configMapInfo:
+      configMapName: doris-be-conf
+      resolveKey: be.conf
+    systemInitialization:
+      command: ["/sbin/sysctl", "-w", "vm.max_map_count=2000000"]
+    affinity:
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchLabels:
+                app: doris
+                role: be
+            topologyKey: kubernetes.io/hostname
+    persistentVolumes:
+      - mountPath: /opt/apache-doris/be/storage
+        name: be-storage
+        persistentVolumeClaimSpec:
+          storageClassName: hive-on-k8s-local-path
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests:
+              storage: 20Gi

@@ -604,6 +604,137 @@ function ensureSparkHdfsDirs(){
       exit ${rc}
    ' || { echo "Cannot create the Spark HDFS directories in ${namespace}" >&2; return 1; }
 }
+# Doris passwords in hive-credentials (root, the doris_admin operator user, the hue editor user) plus the
+# kubernetes.io/basic-auth Secret doris-admin that the DorisCluster authSecret points at.
+function ensureDorisSecrets(){
+   local namespace="$1"
+   local key=""
+   local patch=""
+
+   ensureSecrets "${namespace}" || return 1
+   for key in doris-root-password doris-admin-password doris-hue-password; do
+      if [ -z "$(kubectl get secret hive-credentials -n "${namespace}" -o jsonpath="{.data.${key}}" 2>/dev/null)" ]; then
+         patch="${patch:+${patch},}\"${key}\":\"$(generatePassword)\""
+      fi
+   done
+   if [ -n "${patch}" ]; then
+      kubectl patch secret hive-credentials -n "${namespace}" --type merge -p "{\"stringData\":{${patch}}}" >/dev/null || return 1
+   fi
+   kubectl create secret generic doris-admin -n "${namespace}" --type=kubernetes.io/basic-auth \
+      --from-literal=username=doris_admin \
+      --from-literal=password="$(kubectl get secret hive-credentials -n "${namespace}" -o jsonpath='{.data.doris-admin-password}' | base64 -d)" \
+      --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+}
+# Shared Doris principal doris/doris.<ns>.svc.cluster.local in Secret doris-keytab (key doris.keytab). FE and
+# every BE mount the same Secret, so one host-independent principal replaces per-pod keytabs.
+function ensureDorisKeytab(){
+   local namespace="$1"
+   local realm=""
+   local principal=""
+   local keytab="/var/lib/krb5kdc/keytabs/doris.keytab"
+   local tmpdir=""
+
+   if [ -n "$(kubectl get secret doris-keytab -n "${namespace}" -o jsonpath='{.data.doris\.keytab}' 2>/dev/null)" ]; then
+      return 0
+   fi
+   realm="$(echo "${namespace}" | tr '[:lower:]' '[:upper:]').LAB"
+   principal="doris/doris.${namespace}.svc.cluster.local@${realm}"
+   waitForReady "${namespace}" "krb5kdc" || return 1
+   echo "Adding ${principal} (Secret doris-keytab) ..."
+   kubectl exec -n "${namespace}" krb5kdc-0 -- kadmin.local -q "addprinc -randkey ${principal}" >/dev/null 2>&1 || true
+   if ! kubectl exec -n "${namespace}" krb5kdc-0 -- test -f "${keytab}" 2>/dev/null; then
+      kubectl exec -n "${namespace}" krb5kdc-0 -- kadmin.local -q "ktadd -k ${keytab} ${principal}" >/dev/null || return 1
+   fi
+   tmpdir="$(mktemp -d)"
+   trap 'rm -rf "${tmpdir}"' RETURN
+   kubectl exec -n "${namespace}" krb5kdc-0 -- cat "${keytab}" > "${tmpdir}/doris.keytab" || return 1
+   kubectl create secret generic doris-keytab -n "${namespace}" --from-file=doris.keytab="${tmpdir}/doris.keytab" \
+      --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+}
+# Run SQL from stdin against the Doris FE (MySQL protocol, port 9030) from a throwaway mysql client pod.
+function dorisSql(){
+   local namespace="$1"
+   local user="$2"
+   local password="$3"
+
+   kubectl run "doris-sql-$$-${RANDOM}" -n "${namespace}" --rm -i --quiet --restart=Never --image=mysql:8.4 \
+      --env="MYSQL_PWD=${password}" --command -- \
+      mysql -h "doris-fe-service.${namespace}.svc.cluster.local" -P 9030 -u "${user}" --batch 2>&1 | grep -v "^pod .* deleted"
+   return "${PIPESTATUS[0]}"
+}
+# First boot: the operator needs root without a password. Create doris_admin and hue, set the root password,
+# then point the DorisCluster authSecret at doris-admin. Catalogs are (re)created on every start.
+function ensureDorisBootstrap(){
+   local namespace="$1"
+   local root_pw=""
+   local admin_pw=""
+   local hue_pw=""
+
+   root_pw="$(kubectl get secret hive-credentials -n "${namespace}" -o jsonpath='{.data.doris-root-password}' | base64 -d)"
+   admin_pw="$(kubectl get secret hive-credentials -n "${namespace}" -o jsonpath='{.data.doris-admin-password}' | base64 -d)"
+   hue_pw="$(kubectl get secret hive-credentials -n "${namespace}" -o jsonpath='{.data.doris-hue-password}' | base64 -d)"
+   if ! echo "SELECT 1;" | dorisSql "${namespace}" doris_admin "${admin_pw}" >/dev/null; then
+      echo "Creating the Doris doris_admin and hue users and setting the root password ..."
+      dorisSql "${namespace}" root "" <<SQL || return 1
+CREATE USER IF NOT EXISTS 'doris_admin'@'%' IDENTIFIED BY '${admin_pw}';
+GRANT ADMIN_PRIV ON *.*.* TO 'doris_admin'@'%';
+CREATE USER IF NOT EXISTS 'hue'@'%' IDENTIFIED BY '${hue_pw}';
+GRANT SELECT_PRIV, SHOW_VIEW_PRIV ON *.*.* TO 'hue'@'%';
+SET PASSWORD FOR 'root'@'%' = PASSWORD('${root_pw}');
+SQL
+   fi
+   kubectl label secret doris-admin -n "${namespace}" doris-bootstrapped=true --overwrite >/dev/null || return 1
+   kubectl patch doriscluster doris -n "${namespace}" --type merge -p '{"spec":{"authSecret":"doris-admin"}}' >/dev/null || return 1
+   echo "Creating the Doris hive and iceberg catalogs ..."
+   kubectl get configmap doris-catalogs -n "${namespace}" -o jsonpath='{.data.catalogs\.sql}' \
+      | dorisSql "${namespace}" doris_admin "${admin_pw}"
+}
+# Wait for the operator-created FE and BE StatefulSets (they appear shortly after the DorisCluster).
+function waitForDoris(){
+   local namespace="$1"
+   local sts=""
+   local attempt=0
+
+   for sts in doris-fe doris-be; do
+      until kubectl get statefulset "${sts}" -n "${namespace}" >/dev/null 2>&1; do
+         attempt=$((attempt + 1))
+         if [ "${attempt}" -ge 60 ]; then
+            echo "The Doris operator did not create StatefulSet ${sts}"
+            return 1
+         fi
+         sleep 5
+      done
+      kubectl rollout status "statefulset/${sts}" -n "${namespace}" --timeout=900s || return 1
+   done
+}
+# Doris: operator (cluster-scoped, namespace doris, server-side apply for the large CRD), then the DorisCluster.
+function startDoris(){
+   local namespace="$1"
+   local operator_dir="./overlays/${namespace}/doris/operator"
+
+   ensureDorisSecrets "${namespace}" || return 1
+   ensureDorisKeytab "${namespace}" || return 1
+   echo "Applying the Doris Operator ..."
+   kubectl apply --server-side --force-conflicts -f "${operator_dir}/crds.yaml" >/dev/null || return 1
+   kubectl apply --server-side --force-conflicts -f "${operator_dir}/operator.yaml" >/dev/null || return 1
+   kubectl rollout status deployment/doris-operator -n doris --timeout=300s || return 1
+   echo "Starting Overlay: ${namespace}_doris (1 FE + 3 BE) ..."
+   applyOverlayKustomize "./overlays/${namespace}/doris/" || return 1
+   # Restart on existing FE metadata: root already has a password, so the operator needs doris_admin now.
+   if [ "$(kubectl get secret doris-admin -n "${namespace}" -o jsonpath='{.metadata.labels.doris-bootstrapped}')" = "true" ]; then
+      kubectl patch doriscluster doris -n "${namespace}" --type merge -p '{"spec":{"authSecret":"doris-admin"}}' >/dev/null || return 1
+   fi
+   waitForDoris "${namespace}" || return 1
+   ensureDorisBootstrap "${namespace}"
+}
+# Delete the DorisCluster (PVCs stay); the operator keeps running for the next start.
+function stopDoris(){
+   local namespace="$1"
+
+   echo "Stopping Overlay: ${namespace}_doris ..."
+   kubectl delete doriscluster doris -n "${namespace}" --ignore-not-found --wait=false || return 1
+   waitForStopped "${namespace}" "doris"
+}
 # Add admin-password to an existing secret (clusters created before the admin OS user).
 function ensureAdminSecrets(){
    local namespace="$1"
@@ -1124,6 +1255,10 @@ function startOverlay(){
       echo "Overlay: ${namespace}_hadoop-datanode is started with ${namespace}_hadoop-namenode (use: hiveCtl start ${namespace} hadoop-namenode)"
       return 0
    fi
+   if [ "${target}" = "warehouse_doris" ]; then
+      startDoris "${namespace}"
+      return $?
+   fi
 
    overlayActive "${target}"
    case $? in
@@ -1252,6 +1387,10 @@ function stopOverlay(){
    fi
    if [ "${target}" = "secure_hadoop-namenode" ] || [ "${target}" = "warehouse_hadoop-namenode" ]; then
       stopSecureHadoop "${namespace}"
+      return $?
+   fi
+   if [ "${target}" = "warehouse_doris" ]; then
+      stopDoris "${namespace}"
       return $?
    fi
 

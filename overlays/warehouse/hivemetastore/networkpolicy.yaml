@@ -1,6 +1,6 @@
 # Usage Notice: This project is not meant for commercial use without permission and proper credit.
 # Author: j.martinez.poblete@gmail.com
-# The Iceberg REST catalog (9001) uses SIMPLE auth, so only Spark pods may reach it.
+# The Iceberg REST catalog (9001) uses SIMPLE auth, so only Spark and Doris pods may reach it.
 # Every other metastore port stays open to the whole cluster, as before.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -30,6 +30,9 @@ spec:
         - podSelector:
             matchLabels:
               app: spark
+        - podSelector:
+            matchLabels:
+              app: doris
       ports:
         - protocol: TCP
           port: 9001
