@@ -217,9 +217,10 @@
          <name>hive.query.history.flush.interval.seconds</name>
          <value>60</value>
       </property>
+      <!-- LLAP IO returns 0 rows for zero-column scans (count(*)) on Trino-written ORC files. -->
       <property>
          <name>hive.llap.io.enabled</name>
-         <value>true</value>
+         <value>false</value>
       </property>
       <property>
          <name>hive.tez.container.size</name>

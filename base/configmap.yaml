@@ -306,6 +306,10 @@ data:
 
        [ -f "${site}" ] || return 0
        grep -q 'hive.llap.io.enabled' "${site}" || return 0
+       if grep -A1 '<name>hive.llap.io.enabled</name>' "${site}" | grep -q '<value>false</value>'; then
+          echo "hive.llap.io.enabled=false (set in hive-site.xml)"
+          return 0
+       fi
        if [ -d "${HADOOP_HOME}/lib/native" ]; then
           if ! JAVA_LIBRARY_PATH="${HADOOP_HOME}/lib/native" \
                HADOOP_OPTS="-Djava.library.path=${HADOOP_HOME}/lib/native" \
