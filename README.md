@@ -43,15 +43,21 @@ The manifests intentionally complete the images at pod startup by installing sma
 
 ## What's New (November 2026)
 
-The **`warehouse`** profile now has Trino and Impala next to Hive, and **Spark** runs in both `secure` and `warehouse`. All engines use the same Kerberized Hive Metastore and HDFS, so Hive, Trino, Impala, and Spark see the same tables, and each has an editor in Hue.
+The **`warehouse`** profile now has Trino and Impala next to Hive, and **Spark** runs in both `secure` and `warehouse`. All engines use the same Kerberized Hive Metastore and HDFS, so Hive, Trino, Impala, and Spark see the same tables, and each has an editor in Hue. **Apache Doris** is being evaluated as a Trino alternative in `warehouse` (opt-in).
 
 ### Apache Doris: evaluated as a Trino alternative
 
-- **Doris 4.1.5** through the Doris Operator (1 FE, 3 BE): `./hiveCtl.sh start warehouse doris`.
+- **Doris 4.1.5** through the Doris Operator 26.0.1 (1 FE, 3 BE). Opt-in: `./hiveCtl.sh start warehouse doris`.
 - **`hive` catalog** over the Kerberized metastore and HDFS (`doris/doris.warehouse.svc.cluster.local@WAREHOUSE.LAB`). On `demo.clickstream` it matched Trino's results and was about 3x faster warm, on a table too small to measure scans.
-- **`iceberg` catalog** (Iceberg REST) lists databases but cannot read table files from Kerberized HDFS yet.
-- **Writes:** Doris tables and Hive tables (`hive.doris_lab`, written as the `doris` principal; Trino reads them back).
-- **Access:** a **Doris editor in Hue** (MySQL protocol, FE port 9030), with one Doris account per Hue user. Guide: [Doris evaluation](docs/doris-evaluation.md).
+- **Writes:** Doris tables, and Hive tables in `hive.doris_lab` (Trino reads them back).
+- **Hue:** a **Doris editor** (MySQL protocol, FE port 9030) where each Hue user logs in with their own Doris account (`role doris_rw`). Passwords: `./hiveCtl.sh get passwd warehouse doris-user-<name>`.
+- **Limitations:**
+  - **Iceberg can't be read** yet (REST catalog lists databases; table reads fail on HDFS Kerberos).
+  - Users log in with Doris passwords, not Kerberos. HMS and HDFS see every Doris user as the `doris` principal, so Ranger doesn't apply and Doris grants are the only per-user control.
+  - Hive writes only where `doris` owns the HDFS directory; Hive ACID tables are read-only.
+  - Hue's `admin` maps to Doris's built-in superuser `admin`.
+
+Guide, with every limitation and fix: [Doris evaluation](docs/doris-evaluation.md).
 
 ### Trino: one engine for the lake and the databases
 
@@ -109,7 +115,7 @@ Full methodology, SQL, and tables: **[docs/benchmark-llap-acid-2026-11.md](docs/
 
 Read **Profiles** in order (simplest first). UIs and kind setup are grouped under **[Browser UIs & kind](#browser-uis-and-kind-standalone--mini--llap--secure--warehouse)**.
 
-- [**What's New (Nov 2026)**](#whats-new-november-2026) — Trino and Impala in `warehouse`; Spark, Spark SQL in Hue, and Iceberg in `secure` and `warehouse`
+- [**What's New (Nov 2026)**](#whats-new-november-2026) — Trino and Impala in `warehouse`; Spark, Spark SQL in Hue, and Iceberg in `secure` and `warehouse`; Apache Doris evaluation
 - [**LLAP & ACID benchmark (Nov 2026)**](docs/benchmark-llap-acid-2026-11.md) — **real-cluster** timings: analytical + transactional workloads
 - [Images by profile](#images-by-profile)
 - [Prerequisites](#prerequisites) · [Hardware](#hardware-requirements)

@@ -7,7 +7,7 @@ This runbook records how Apache Doris was deployed next to Trino in the `warehou
 Kerberized metastore and HDFS, the failure modes found along the way, and a first comparison with Trino.
 Keep it next to `warehouse-profile.md` and `trino-iceberg-runbook.md`.
 
-## Status (November 2026)
+## Status (December 2026)
 
 | Area | Status |
 |---|---|
@@ -150,6 +150,58 @@ WHERE event_date >= DATE '2026-01-01' GROUP BY event_date ORDER BY event_date DE
 The table is tiny, so this measures per-query overhead (planning, scheduling, metadata caching), not scan
 throughput. Doris caches HMS metadata in the FE and has no coordinator/worker HTTP round trips, which is where its
 lead comes from here. A fair comparison needs a larger table.
+
+## Limitations
+
+Engine and catalogs:
+
+- **Iceberg cannot be read.** The REST catalog lists namespaces, but every table read fails on HDFS Kerberos
+  (`Client cannot authenticate via:[TOKEN, KERBEROS]`). Iceberg tables through the `hive` catalog fail too
+  (`TTransportException`). Trino, Impala, and Spark remain the Iceberg engines.
+- **Single NameNode workaround.** Doris requires two NameNodes in an HA nameservice, so `catalogs.sql` declares
+  `nn2` as a copy of `nn1`. Revisit it if the NameNode address changes or a second NameNode is added.
+- **`default` is reserved** in Doris SQL; quote it (`` hive.`default`.t ``).
+
+Security:
+
+- **No Kerberos for users.** Doris authenticates users with its own passwords; Kerberos is only used between
+  Doris and HMS/HDFS. Hue users type a Doris password on first use.
+- **Hadoop sees one identity.** Every read and write reaches HMS and HDFS as `doris/doris.warehouse.svc.cluster.local`.
+  Files written from Doris are owned by `doris`, and Ranger and HDFS permissions cannot tell Doris users apart.
+  Doris grants (`doris_rw`) are the only per-user control. There is no Ranger plugin for Doris here.
+- **`admin` is a Doris superuser.** Doris ships a built-in `admin` user with full rights; reusing the name for
+  Hue's `admin` gives that Hue user Doris ADMIN, not just `doris_rw`.
+- **Iceberg REST trusts a header.** The Iceberg REST port uses SIMPLE auth (`x-actor-username`); the NetworkPolicy
+  now admits `app=doris` pods as well as Spark.
+
+Writes:
+
+- **Only where `doris` may write.** hiveCtl prepares `doris_lab.db` and `/user/doris`. Another Hive database needs
+  its own `doris`-owned directory before `CREATE DATABASE`.
+- **Hive ACID tables are read-only** from Doris. Iceberg is read-only by grant (and unreadable for now).
+
+Hue:
+
+- The left panel shows only the `internal` catalog; use three-part names or `SWITCH hive;`.
+- Highlighting uses the MySQL dialect, so Doris-only syntax may be flagged; SQLAlchemy logs a harmless
+  `SAWarning` on connect.
+- The per-user login prompt was confirmed in Hue's connector code and with direct SQLAlchemy connections, not by
+  clicking through the browser.
+
+Operations:
+
+- **Opt-in component.** `./hiveCtl.sh start warehouse` does not start Doris; run `start warehouse doris`.
+- **The operator stays.** `stop warehouse doris` deletes the DorisCluster but keeps the operator (namespace
+  `doris`, cluster-scoped CRD and webhooks), the PVCs, and the Doris metadata (users, grants, internal tables).
+- **Changing `authSecret` restarts the BEs** once (first start and after a stop/start).
+- **hiveCtl SQL uses a throwaway pod** (`mysql:8.4`), so the image must be pullable.
+- **Not verified:** `./hiveCtl.sh status` for Doris (the operator's StatefulSets may not carry `app=doris`), and
+  `backup`/`restore` of the Doris PVCs.
+
+Evaluation:
+
+- **The benchmark is small.** 56,000 rows measures per-query overhead, not scan throughput. Doris has 3 BEs and
+  Trino 2 workers.
 
 ## Resources
 
