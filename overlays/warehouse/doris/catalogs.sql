@@ -10,6 +10,8 @@ CREATE CATALOG hive PROPERTIES (
   'hive.metastore.uris' = 'thrift://hivemetastore-0.hivemetastore-headless.warehouse.svc.cluster.local:9083,thrift://hivemetastore-1.hivemetastore-headless.warehouse.svc.cluster.local:9083',
   'hive.metastore.sasl.enabled' = 'true',
   'hive.metastore.kerberos.principal' = 'hive/_HOST@WAREHOUSE.LAB',
+  -- HDFS /tmp is hive-owned 700, so INSERT stages under the doris home instead of /tmp/.doris_staging.
+  'hive.staging_dir' = '/user/doris/.doris_staging',
   'hadoop.security.authentication' = 'kerberos',
   'hadoop.kerberos.principal' = 'doris/doris.warehouse.svc.cluster.local@WAREHOUSE.LAB',
   'hadoop.kerberos.keytab' = '/etc/keytab/doris.keytab',
@@ -48,3 +50,10 @@ CREATE CATALOG iceberg PROPERTIES (
   'dfs.namenode.kerberos.principal' = 'hdfs/hadoop-namenode-0.hadoop-namenode-headless.warehouse.svc.cluster.local@WAREHOUSE.LAB',
   'dfs.data.transfer.protection' = 'authentication'
 );
+
+-- Role for the per-user Doris accounts (HIVECTL_DORIS_USERS) used from Hue: read/write on Doris tables and Hive
+-- tables, read-only on Iceberg. Hive writes reach HMS and HDFS as the doris principal, not as the Doris user.
+CREATE ROLE IF NOT EXISTS doris_rw;
+GRANT SELECT_PRIV, LOAD_PRIV, ALTER_PRIV, CREATE_PRIV, DROP_PRIV, SHOW_VIEW_PRIV ON internal.*.* TO ROLE 'doris_rw';
+GRANT SELECT_PRIV, LOAD_PRIV, ALTER_PRIV, CREATE_PRIV, DROP_PRIV, SHOW_VIEW_PRIV ON hive.*.* TO ROLE 'doris_rw';
+GRANT SELECT_PRIV, SHOW_VIEW_PRIV ON iceberg.*.* TO ROLE 'doris_rw';

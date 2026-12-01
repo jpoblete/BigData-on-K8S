@@ -81,7 +81,6 @@ data:
     sed \
       -e "s|__HUE_MYSQL_PASSWORD__|${HUE_MYSQL_PASSWORD}|g" \
       -e "s|__HUE_SECRET_KEY__|${HUE_SECRET_KEY}|g" \
-      -e "s|__DORIS_HUE_PASSWORD__|${DORIS_HUE_PASSWORD:-}|g" \
       -e "s|__HUE_KEYTAB__|${HUE_KEYTAB_PATH:-/var/lib/hue/kerberos/hue.service.keytab}|g" \
       -e "s|__HUE_KERBEROS_PRINCIPAL__|${HUE_KERBEROS_PRINCIPAL}|g" \
       -e "s|__HS2_HOST__|${HS2_KERBEROS_HOST:-hiveserver2-0.hiveserver2-headless.warehouse.svc.cluster.local}|g" \
@@ -205,9 +204,10 @@ data:
     name=Trino
     interface=trino
     options='{"url": "http://trino.warehouse.svc.cluster.local:8080", "trino_user": "hue", "catalog": "hive", "schema": "default"}'
-    # Doris speaks the MySQL protocol (FE port 9030); mysqlclient ships in the Hue image. Every Hue user
-    # runs as the read-only Doris user hue. Query other catalogs as hive.demo.t or iceberg.db.t.
+    # Doris speaks the MySQL protocol (FE port 9030); mysqlclient ships in the Hue image. ${USER}/${PASSWORD} make
+    # Hue ask each user for their own Doris account (./hiveCtl.sh get passwd warehouse doris-user-<name>).
+    # Query other catalogs as hive.demo.t or iceberg.db.t.
     [[[doris]]]
     name=Doris
     interface=sqlalchemy
-    options='{"url": "mysql://hue:__DORIS_HUE_PASSWORD__@doris-fe-service.warehouse.svc.cluster.local:9030/"}'
+    options='{"url": "mysql://${USER}:${PASSWORD}@doris-fe-service.warehouse.svc.cluster.local:9030/"}'

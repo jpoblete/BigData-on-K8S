@@ -604,15 +604,24 @@ function ensureSparkHdfsDirs(){
       exit ${rc}
    ' || { echo "Cannot create the Spark HDFS directories in ${namespace}" >&2; return 1; }
 }
-# Doris passwords in hive-credentials (root, the doris_admin operator user, the hue editor user) plus the
-# kubernetes.io/basic-auth Secret doris-admin that the DorisCluster authSecret points at.
+# Doris passwords in hive-credentials (root, the doris_admin operator user, and one doris-user-<name>-password per
+# HIVECTL_DORIS_USERS entry) plus the kubernetes.io/basic-auth Secret doris-admin that the DorisCluster
+# authSecret points at.
+function dorisUsers(){
+   echo "${HIVECTL_DORIS_USERS:-admin hue}"
+}
 function ensureDorisSecrets(){
    local namespace="$1"
    local key=""
+   local user=""
    local patch=""
+   local keys="doris-root-password doris-admin-password"
 
    ensureSecrets "${namespace}" || return 1
-   for key in doris-root-password doris-admin-password doris-hue-password; do
+   for user in $(dorisUsers); do
+      keys="${keys} doris-user-${user}-password"
+   done
+   for key in ${keys}; do
       if [ -z "$(kubectl get secret hive-credentials -n "${namespace}" -o jsonpath="{.data.${key}}" 2>/dev/null)" ]; then
          patch="${patch:+${patch},}\"${key}\":\"$(generatePassword)\""
       fi
@@ -662,32 +671,56 @@ function dorisSql(){
       mysql -h "doris-fe-service.${namespace}.svc.cluster.local" -P 9030 -u "${user}" --batch 2>&1 | grep -v "^pod .* deleted"
    return "${PIPESTATUS[0]}"
 }
-# First boot: the operator needs root without a password. Create doris_admin and hue, set the root password,
-# then point the DorisCluster authSecret at doris-admin. Catalogs are (re)created on every start.
+# First boot: the operator needs root without a password. Create doris_admin, set the root password, then point
+# the DorisCluster authSecret at doris-admin. Catalogs, the doris_rw role, and the users are applied on every start.
 function ensureDorisBootstrap(){
    local namespace="$1"
    local root_pw=""
    local admin_pw=""
-   local hue_pw=""
+   local user=""
+   local user_pw=""
+   local users_sql=""
 
    root_pw="$(kubectl get secret hive-credentials -n "${namespace}" -o jsonpath='{.data.doris-root-password}' | base64 -d)"
    admin_pw="$(kubectl get secret hive-credentials -n "${namespace}" -o jsonpath='{.data.doris-admin-password}' | base64 -d)"
-   hue_pw="$(kubectl get secret hive-credentials -n "${namespace}" -o jsonpath='{.data.doris-hue-password}' | base64 -d)"
    if ! echo "SELECT 1;" | dorisSql "${namespace}" doris_admin "${admin_pw}" >/dev/null; then
-      echo "Creating the Doris doris_admin and hue users and setting the root password ..."
+      echo "Creating the Doris doris_admin user and setting the root password ..."
       dorisSql "${namespace}" root "" <<SQL || return 1
 CREATE USER IF NOT EXISTS 'doris_admin'@'%' IDENTIFIED BY '${admin_pw}';
 GRANT ADMIN_PRIV ON *.*.* TO 'doris_admin'@'%';
-CREATE USER IF NOT EXISTS 'hue'@'%' IDENTIFIED BY '${hue_pw}';
-GRANT SELECT_PRIV, SHOW_VIEW_PRIV ON *.*.* TO 'hue'@'%';
 SET PASSWORD FOR 'root'@'%' = PASSWORD('${root_pw}');
 SQL
    fi
    kubectl label secret doris-admin -n "${namespace}" doris-bootstrapped=true --overwrite >/dev/null || return 1
    kubectl patch doriscluster doris -n "${namespace}" --type merge -p '{"spec":{"authSecret":"doris-admin"}}' >/dev/null || return 1
-   echo "Creating the Doris hive and iceberg catalogs ..."
+   echo "Creating the Doris hive and iceberg catalogs and the doris_rw role ..."
    kubectl get configmap doris-catalogs -n "${namespace}" -o jsonpath='{.data.catalogs\.sql}' \
-      | dorisSql "${namespace}" doris_admin "${admin_pw}"
+      | dorisSql "${namespace}" doris_admin "${admin_pw}" || return 1
+   for user in $(dorisUsers); do
+      user_pw="$(kubectl get secret hive-credentials -n "${namespace}" -o jsonpath="{.data.doris-user-${user}-password}" | base64 -d)"
+      users_sql="${users_sql}CREATE USER IF NOT EXISTS '${user}'@'%' IDENTIFIED BY '${user_pw}';
+ALTER USER '${user}'@'%' IDENTIFIED BY '${user_pw}';
+GRANT 'doris_rw' TO '${user}'@'%';
+"
+   done
+   echo "Creating the Doris users: $(dorisUsers) (passwords: ./hiveCtl.sh get passwd ${namespace} doris-user-<name>) ..."
+   printf '%s' "${users_sql}" | dorisSql "${namespace}" doris_admin "${admin_pw}"
+}
+# HDFS paths for Doris: the Hive database doris_lab (the metastore creates database paths as the client, doris,
+# which cannot write the hive-owned external warehouse root) and /user/doris for INSERT staging.
+function ensureDorisHdfsDirs(){
+   local namespace="$1"
+
+   # shellcheck disable=SC2016
+   kubectl exec hadoop-namenode-0 -n "${namespace}" -- bash -c '
+      export KRB5CCNAME=/tmp/krb5cc_doris_setup
+      kinit -kt /home/hadoop/host-service.keytab "hdfs/$(hostname -f)@${KRB5_REALM}" || exit 1
+      hdfs dfs -mkdir -p /warehouse/tablespace/external/hive/doris_lab.db /user/doris &&
+      hdfs dfs -chown doris:supergroup /warehouse/tablespace/external/hive/doris_lab.db /user/doris
+      rc=$?
+      kdestroy >/dev/null 2>&1
+      exit ${rc}
+   ' || { echo "Cannot create the Doris HDFS directories in ${namespace}" >&2; return 1; }
 }
 # Wait for the operator-created FE and BE StatefulSets (they appear shortly after the DorisCluster).
 function waitForDoris(){
@@ -714,6 +747,7 @@ function startDoris(){
 
    ensureDorisSecrets "${namespace}" || return 1
    ensureDorisKeytab "${namespace}" || return 1
+   ensureDorisHdfsDirs "${namespace}" || return 1
    echo "Applying the Doris Operator ..."
    kubectl apply --server-side --force-conflicts -f "${operator_dir}/crds.yaml" >/dev/null || return 1
    kubectl apply --server-side --force-conflicts -f "${operator_dir}/operator.yaml" >/dev/null || return 1
@@ -4038,6 +4072,9 @@ function passwdSecretKeyForAlias(){
       hadoop) echo "hadoop-password" ;;
       beeline) echo "beeline-password" ;;
       admin) echo "admin-password" ;;
+      doris-root) echo "doris-root-password" ;;
+      doris-admin) echo "doris-admin-password" ;;
+      doris-user-*) echo "${1}-password" ;;
       *) return 1 ;;
    esac
 }
@@ -4047,6 +4084,9 @@ function passwdAliasesForOverlay(){
    case "${overlay}" in
       secure|warehouse)
          echo "mysql-root hive-mysql hue-admin hue-mysql hue-secret-key ranger-admin ranger-db krb5-master krb5-kadmin root hive hadoop beeline admin"
+         if [ "${overlay}" = "warehouse" ]; then
+            echo "doris-root doris-admin $(dorisUsers | sed 's/[^ ]*/doris-user-&/g')"
+         fi
          ;;
       standalone|llap|mini)
          echo "mysql-root hive-mysql hue-admin hue-mysql hue-secret-key root hive hadoop beeline admin"

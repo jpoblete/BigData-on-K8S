@@ -50,7 +50,8 @@ The **`warehouse`** profile now has Trino and Impala next to Hive, and **Spark**
 - **Doris 4.1.5** through the Doris Operator (1 FE, 3 BE): `./hiveCtl.sh start warehouse doris`.
 - **`hive` catalog** over the Kerberized metastore and HDFS (`doris/doris.warehouse.svc.cluster.local@WAREHOUSE.LAB`). On `demo.clickstream` it matched Trino's results and was about 3x faster warm, on a table too small to measure scans.
 - **`iceberg` catalog** (Iceberg REST) lists databases but cannot read table files from Kerberized HDFS yet.
-- **Access:** a **Doris editor in Hue** (MySQL protocol, FE port 9030). Guide: [Doris evaluation](docs/doris-evaluation.md).
+- **Writes:** Doris tables and Hive tables (`hive.doris_lab`, written as the `doris` principal; Trino reads them back).
+- **Access:** a **Doris editor in Hue** (MySQL protocol, FE port 9030), with one Doris account per Hue user. Guide: [Doris evaluation](docs/doris-evaluation.md).
 
 ### Trino: one engine for the lake and the databases
 

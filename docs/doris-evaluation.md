@@ -15,7 +15,8 @@ Keep it next to `warehouse-profile.md` and `trino-iceberg-runbook.md`.
 | `hive` catalog (Kerberized HMS + HDFS HA) | Working: `hive.demo.clickstream` returns 56,000 rows |
 | `iceberg` catalog (Iceberg REST, `:9001/iceberg`) | Lists databases; table reads fail (see below) |
 | Iceberg tables through the `hive` catalog | Fails (see below) |
-| Hue editor (Doris, MySQL protocol) | Working |
+| Hue editor (Doris, MySQL protocol), one Doris account per user | Working |
+| Writes: Doris tables and Hive tables (`hive.doris_lab`) | Working; Trino reads the Hive rows Doris wrote |
 
 ## Start and stop
 
@@ -26,18 +27,22 @@ Keep it next to `warehouse-profile.md` and `trino-iceberg-runbook.md`.
 
 `start` is idempotent and does, in order:
 
-1. Creates the Doris passwords in `hive-credentials` (`doris-root-password`, `doris-admin-password`,
-   `doris-hue-password`) and the `kubernetes.io/basic-auth` Secret `doris-admin`.
+1. Creates the Doris passwords in `hive-credentials` (`doris-root-password`, `doris-admin-password`, and
+   `doris-user-<name>-password` for each `HIVECTL_DORIS_USERS` entry, default `admin hue`) and the
+   `kubernetes.io/basic-auth` Secret `doris-admin`.
 2. Adds the principal `doris/doris.warehouse.svc.cluster.local@WAREHOUSE.LAB` to the KDC and stores its keytab
-   in Secret `doris-keytab` (key `doris.keytab`).
+   in Secret `doris-keytab` (key `doris.keytab`), and creates the HDFS paths
+   `/warehouse/tablespace/external/hive/doris_lab.db` and `/user/doris` owned by `doris`.
 3. Applies the operator from `overlays/warehouse/doris/operator/` server-side (the CRD is too large for
    client-side apply). The operator runs in namespace `doris` and watches all namespaces.
 4. Applies `overlays/warehouse/doris/` (DorisCluster `doris` and its ConfigMaps) and waits for StatefulSets
    `doris-fe` and `doris-be`.
-5. First boot only: as passwordless `root`, creates `doris_admin` (ADMIN) and `hue` (SELECT, SHOW VIEW on
-   `*.*.*`), sets the root password, labels `doris-admin` with `doris-bootstrapped=true`, and patches
-   `spec.authSecret: doris-admin` into the DorisCluster. Later starts patch `authSecret` right after apply.
-6. Drops and recreates the `hive` and `iceberg` catalogs from `catalogs.sql` (ConfigMap `doris-catalogs`).
+5. First boot only: as passwordless `root`, creates `doris_admin` (ADMIN) and sets the root password, labels
+   `doris-admin` with `doris-bootstrapped=true`, and patches `spec.authSecret: doris-admin` into the DorisCluster.
+   Later starts patch `authSecret` right after apply.
+6. Drops and recreates the `hive` and `iceberg` catalogs from `catalogs.sql` (ConfigMap `doris-catalogs`), and
+   (re)grants the `doris_rw` role.
+7. Creates or resets the Doris users in `HIVECTL_DORIS_USERS` and grants them `doris_rw`.
 
 Changing `authSecret` restarts the BEs once. That is expected.
 
@@ -56,7 +61,7 @@ Outside the overlay:
 
 - `overlays/warehouse/hivemetastore/networkpolicy.yaml`: port 9001 (Iceberg REST, SIMPLE auth) now admits
   `app=doris` pods as well as `app=spark`.
-- `overlays/warehouse/hue/`: the `[[[doris]]]` interpreter and the optional `DORIS_HUE_PASSWORD` env.
+- `overlays/warehouse/hue/configmap.yaml`: the `[[[doris]]]` interpreter.
 
 ## Symptoms and root causes
 
@@ -70,6 +75,41 @@ Outside the overlay:
 | `TTransportException` reading `hive.default.iceberg_orc_3_1` | Doris loads Iceberg tables in HMS through Iceberg's own `HiveClientPool`, and the metastore drops that connection. It is not the Hive 4 `get_table` error (no `Invalid method name`). | Not fixed. Use the REST catalog once it reads HDFS. |
 | `SAWarning: Exception attempting to detect unicode returns` in Hue | SQLAlchemy's MySQL dialect probes with a `CAST(... CHARACTER SET ...)` that Doris does not parse. | Harmless; queries run. |
 
+## Users, privileges, and writes
+
+| Doris user | Purpose | Privileges |
+|---|---|---|
+| `root` | Built-in; password `doris-root` | Everything |
+| `doris_admin` | Operator (`authSecret`) and hiveCtl; password `doris-admin` | ADMIN |
+| `admin` | Built-in Doris user, reused for Hue's `admin`; password `doris-user-admin` | ADMIN (built-in role) plus `doris_rw` |
+| `hue`, and any other `HIVECTL_DORIS_USERS` entry | One account per Hue user; password `doris-user-<name>` | `doris_rw` |
+
+Passwords: `./hiveCtl.sh get passwd warehouse <alias>`. Add users with
+`HIVECTL_DORIS_USERS="admin hue alice" ./hiveCtl.sh start warehouse doris`.
+
+`doris_rw` (in `catalogs.sql`):
+
+- `internal`: SELECT, LOAD, ALTER, CREATE, DROP, SHOW VIEW. Doris-native tables, for example
+  `internal.doris_lab.events_by_country` (`DISTRIBUTED BY HASH(...) BUCKETS 3`, `replication_num = 3`).
+- `hive`: the same. `CREATE DATABASE`, `CREATE TABLE ... ENGINE=hive`, `INSERT INTO`, `INSERT OVERWRITE`.
+- `iceberg`: SELECT and SHOW VIEW only.
+
+Hive writes, what to know:
+
+- HMS and HDFS see the Kerberos principal `doris`, not the Doris user. Files are owned by `doris`, and Ranger and
+  HDFS permissions cannot tell Doris users apart. Doris grants are the only per-user control.
+- The `doris` principal can only write where HDFS lets it. hiveCtl creates `doris_lab.db` for it; another
+  database needs its own `doris`-owned directory (the metastore creates database paths as the client, and the
+  external warehouse root is `hive`-owned, 755).
+- INSERT stages under `hive.staging_dir = /user/doris/.doris_staging`; the default `/tmp/.doris_staging` fails
+  because HDFS `/tmp` is `hive`-owned 700.
+- Hive ACID (managed transactional) tables are read-only from Doris.
+
+| Symptom | Root cause | Fix |
+|---|---|---|
+| `Failed to create external path .../doris_lab.db` on `CREATE DATABASE hive.doris_lab` | The metastore creates the path as `doris`, which cannot write the `hive`-owned warehouse root. | hiveCtl pre-creates `doris_lab.db` owned by `doris`. |
+| `Permission denied: user=doris, access=EXECUTE, inode="/tmp"` on `INSERT` | Default staging under HDFS `/tmp` (`hive`, 700). | `hive.staging_dir` in the `hive` catalog. |
+
 ## Hue editor
 
 Doris speaks the MySQL protocol on FE port 9030, and the Hue image already has `mysqlclient`:
@@ -78,18 +118,19 @@ Doris speaks the MySQL protocol on FE port 9030, and the Hue image already has `
 [[[doris]]]
 name=Doris
 interface=sqlalchemy
-options='{"url": "mysql://hue:__DORIS_HUE_PASSWORD__@doris-fe-service.warehouse.svc.cluster.local:9030/"}'
+options='{"url": "mysql://${USER}:${PASSWORD}@doris-fe-service.warehouse.svc.cluster.local:9030/"}'
 ```
 
-- Every Hue user runs as the Doris user `hue`. Doris has no Kerberos user login; Kerberos is only used between
-  Doris and HMS/HDFS.
+- `${PASSWORD}` makes Hue ask for a Doris user and password on the first query of a session (the user field
+  defaults to the Hue login). Hue caches one connection per user.
+- Doris has no Kerberos user login; Kerberos is only used between Doris and HMS/HDFS.
 - The left panel shows the `internal` catalog. Query external tables with three-part names
   (`hive.demo.clickstream`), or `SWITCH hive;` first.
 - Hue highlights with its MySQL dialect, so Doris-only syntax may be flagged even though it runs.
 
 ## Doris vs Trino on `demo.clickstream`
 
-Same SQL on both engines (`hive` catalog, 56,000 rows, user `hue`), three runs each. Doris times are the MySQL
+Same SQL on both engines (`hive` catalog, 56,000 rows, user `hue`; Doris `hue` was read-only then), three runs each. Doris times are the MySQL
 client's; Trino times are `system.runtime.queries` (`end - created`). Results were identical.
 
 | Query | Doris first run | Doris warm | Trino first run | Trino warm |

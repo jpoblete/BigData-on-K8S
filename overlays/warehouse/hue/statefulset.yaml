@@ -114,12 +114,6 @@ spec:
                 secretKeyRef:
                   name: hive-credentials
                   key: hue-secret-key
-            - name: DORIS_HUE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: hive-credentials
-                  key: doris-hue-password
-                  optional: true
             - name: KRB5_CONFIG
               value: /etc/krb5.conf
             - name: POD_NAME
