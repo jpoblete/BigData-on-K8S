@@ -54,7 +54,8 @@ The **`warehouse`** profile now has Trino and Impala next to Hive, and **Spark**
 - **Hue:** a **Doris editor** (MySQL protocol, FE port 9030) where each Hue user logs in with their own Doris account (`role doris_rw`). Passwords: `./hiveCtl.sh get passwd warehouse doris-user-<name>`.
 - **Limitations:**
   - Iceberg uses the metastore, not the Iceberg REST catalog, which can't read Kerberized HDFS from Doris 4.1.5.
-  - Users log in with Doris passwords, not Kerberos. HMS and HDFS see every Doris user as the `doris` principal, so Ranger doesn't apply and Doris grants are the only per-user control.
+  - Users log in with Doris passwords, not Kerberos. HMS and HDFS see every Doris user as the `doris` principal, so Doris grants are the only per-user control.
+- **Ranger HDFS plugin on the `warehouse` NameNode:** a Ranger policy lets the `doris` principal write any external Hive/Iceberg database (for example `demo.db`, owned by `trino`); POSIX permissions apply elsewhere. Ranger Admin now accepts Kerberos (SPNEGO) so the Kerberized NameNode can download policies. See [Ranger, Phase 3](docs/secure-ranger.md#phase-3--hdfs-plugin).
   - Writes only where `doris` owns the HDFS directory; Hive ACID tables are read-only.
   - Hue's `admin` maps to Doris's built-in superuser `admin`.
 

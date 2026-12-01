@@ -689,6 +689,15 @@ function ensureRangerSpnegoKeytab(){
    kubectl create secret generic ranger-spnego-keytab -n "${namespace}" --from-file=spnego.keytab="${tmpdir}/spnego.keytab" \
       --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 }
+# Ranger HDFS service warehouse_hdfs, download users, and lab policies (idempotent). Warns instead of failing:
+# without policies the NameNode falls back to POSIX permissions.
+function ensureWarehouseRangerHdfsBootstrap(){
+   local namespace="$1"
+
+   echo "Applying Ranger HDFS bootstrap (warehouse_hdfs) ..."
+   bash "${HIVECTL_ROOT}/scripts/warehouse-ranger-bootstrap-hdfs.sh" "${namespace}" \
+      || echo "Warning: Ranger HDFS bootstrap failed; rerun scripts/warehouse-ranger-bootstrap-hdfs.sh ${namespace}"
+}
 # Run SQL from stdin against the Doris FE (MySQL protocol, port 9030) from a throwaway mysql client pod.
 function dorisSql(){
    local namespace="$1"
@@ -1397,6 +1406,9 @@ function startOverlay(){
             waitForReady "${namespace}" "${service}"
             if [ "${namespace}" = "secure" ] && [ "${service}" = "krb5kdc" ]; then
                ensureKerberosKeytabSecret "${namespace}" || return 1
+            fi
+            if [ "${target}" = "warehouse_ranger" ]; then
+               ensureWarehouseRangerHdfsBootstrap "${namespace}"
             fi
          else
             echo "Overlay: ${target} DOES NOT EXIST"

@@ -10,7 +10,7 @@ See [secure-profile.md](secure-profile.md) for the running stack.
 |-------|------|------------|
 | **1** | Ranger Admin + MySQL (`jpoblete73/ranger:2.4.0`) | **`components/ranger`**, **`overlays/secure/ranger`** — opt-in |
 | **2** | Hive plugin on HS2 (`apache/hive:nightly`) | **`docker/hive-ranger`**, **`overlays/secure/hiveserver2-ranger`**, `HIVECTL_SECURE_RANGER_HS2=1` |
-| **3** | HDFS plugin on NameNode | Pending |
+| **3** | HDFS plugin on NameNode | **`warehouse`** only: **`overlays/warehouse/hadoop-namenode`** (see Phase 3) |
 | **4** | HMS pre-event + Hue | Pending |
 
 Default **`./hiveCtl.sh start secure`** does **not** start Ranger. Enable with env or start the component alone.
@@ -149,7 +149,14 @@ Plugin REST URL: **`http://ranger.secure.svc.cluster.local:6080`**. Service name
 
 ## Phase 3 — HDFS plugin
 
-Install **`ranger-hdfs-plugin`** on **`hadoop-namenode-0`**, register HDFS service in Admin (`nameservice`), restart NN. Requires plugin build matching **Hadoop 3.4.1** in this repo.
+Done in **`warehouse`** (not yet `secure`):
+
+- **NameNode:** `dfs.namenode.inode.attributes.provider.class=org.apache.ranger.authorization.hadoop.RangerHdfsAuthorizer`. An init container fetches `ranger-hdfs-plugin` 2.4.0 and its dependencies from Maven Central (`ranger-hdfs-plugin.yaml`); config in `ranger/ranger-hdfs-security.xml` (service `warehouse_hdfs`, 30 s poll, cache `/hdfs/ranger/policycache`) and `ranger/ranger-hdfs-audit.xml` (log4j only). `xasecure.add-hadoop-authorization=true`: POSIX permissions apply where no policy matches.
+- **Ranger Admin SPNEGO:** a Kerberized plugin always downloads from `/service/plugins/secure/...`, which needs Kerberos on Admin (otherwise **401** and an empty policy set). `overlays/warehouse/ranger` sets `hadoop.security.authentication=kerberos`, mounts `krb5.conf` and Secret `ranger-spnego-keytab` (`HTTP/ranger.warehouse.svc.cluster.local`, `HTTP/ranger-0.ranger-headless...`; created by hiveCtl), and patches `ranger.spnego.kerberos.principal=*` and the keytab path into `ranger-admin-site.xml` at startup. The UI still uses form login.
+- **Service and policies:** `scripts/warehouse-ranger-bootstrap-hdfs.sh` (idempotent; run by `./hiveCtl.sh start warehouse ranger`) creates `warehouse_hdfs` with `policy.download.auth.users=hdfs`, the Ranger user `doris`, and "warehouse external - doris" (rwx, recursive, `/warehouse/tablespace/external/hive`).
+- **Preflight:** `scripts/ranger-hdfs-plugin-preflight.sh` loads the plugin in a throwaway pod and evaluates sample requests before a NameNode restart. It runs without Kerberos, so it does not catch SPNEGO problems.
+- **Verify:** the cache file `hdfs_warehouse_hdfs.json` lists the lab policy and the NameNode log has no `RangerAdminRESTClient ... 401`.
+- **Not done:** Ranger audit to DB/Solr; the `secure` profile.
 
 ## Kerberos (later)
 

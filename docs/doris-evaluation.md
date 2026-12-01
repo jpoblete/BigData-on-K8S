@@ -97,16 +97,20 @@ Hive and Iceberg writes, what to know:
 
 - HMS and HDFS see the Kerberos principal `doris`, not the Doris user. Files are owned by `doris`, and Ranger and
   HDFS permissions cannot tell Doris users apart. Doris grants are the only per-user control.
-- The `doris` principal can only write where HDFS lets it. hiveCtl creates `doris_lab.db` for it; another
-  database needs its own `doris`-owned directory (the metastore creates database paths as the client, and the
-  external warehouse root is `hive`-owned, 755).
+- The `doris` principal writes where HDFS permissions or a Ranger HDFS policy allow it. The `warehouse` NameNode
+  runs the Ranger HDFS plugin (service `warehouse_hdfs`), and the policy "warehouse external - doris" grants
+  `doris` read/write/execute on `/warehouse/tablespace/external/hive` (recursive), so Doris can write into any
+  external database, for example `demo.db`, which `trino` owns. Elsewhere POSIX permissions still apply
+  (`/user/hive` stays denied). Policies: `scripts/warehouse-ranger-bootstrap-hdfs.sh`, run by
+  `./hiveCtl.sh start warehouse ranger`. hiveCtl also still pre-creates `doris_lab.db` owned by `doris`.
 - INSERT stages under `hive.staging_dir = /user/doris/.doris_staging`; the default `/tmp/.doris_staging` fails
   because HDFS `/tmp` is `hive`-owned 700.
 - Hive ACID (managed transactional) tables are read-only from Doris.
 
 | Symptom | Root cause | Fix |
 |---|---|---|
-| `Failed to create external path .../doris_lab.db` on `CREATE DATABASE hive.doris_lab` | The metastore creates the path as `doris`, which cannot write the `hive`-owned warehouse root. | hiveCtl pre-creates `doris_lab.db` owned by `doris`. |
+| `Failed to create external path .../doris_lab.db` on `CREATE DATABASE hive.doris_lab` | The metastore creates the path as `doris`, which cannot write the `hive`-owned warehouse root. | hiveCtl pre-creates `doris_lab.db` owned by `doris`; the Ranger HDFS policy now also covers it. |
+| `Permission denied: user=doris` under `/warehouse/tablespace/external/hive` | Ranger HDFS policies not loaded on the NameNode (POSIX fallback). | Check the NameNode log for `RangerAdminRESTClient` errors; rerun `scripts/warehouse-ranger-bootstrap-hdfs.sh warehouse`. |
 | `Permission denied: user=doris, access=EXECUTE, inode="/tmp"` on `INSERT` | Default staging under HDFS `/tmp` (`hive`, 700). | `hive.staging_dir` in the `hive` catalog. |
 
 ## Hue editor
@@ -167,15 +171,17 @@ Security:
   Doris and HMS/HDFS. Hue users type a Doris password on first use.
 - **Hadoop sees one identity.** Every read and write reaches HMS and HDFS as `doris/doris.warehouse.svc.cluster.local`.
   Files written from Doris are owned by `doris`, and Ranger and HDFS permissions cannot tell Doris users apart.
-  Doris grants (`doris_rw`) are the only per-user control. There is no Ranger plugin for Doris here.
+  Doris grants (`doris_rw`) are the only per-user control. Ranger authorizes the `doris` principal on HDFS, but
+  there is no Ranger plugin for Doris itself.
 - **`admin` is a Doris superuser.** Doris ships a built-in `admin` user with full rights; reusing the name for
   Hue's `admin` gives that Hue user Doris ADMIN, not just `doris_rw`.
 
 Writes:
 
-- **Only where `doris` may write.** hiveCtl prepares `doris_lab.db` and `/user/doris`. Another database needs its
-  own `doris`-owned directory before `CREATE DATABASE`, and Doris cannot write into tables under directories other
-  engines own (for example `demo.db`, owned by `trino`).
+- **Only under the external warehouse.** The Ranger HDFS policy covers `/warehouse/tablespace/external/hive`, so
+  Doris can write into tables other engines own (for example `demo.db`, owned by `trino`). Outside it, POSIX
+  permissions apply. If Ranger Admin is down at NameNode start, the plugin uses its policy cache; with no cache,
+  Doris falls back to writing only where `doris` owns the directory.
 - **Hive ACID tables are read-only** from Doris.
 - **Iceberg writes were tested with `INSERT INTO` only;** `UPDATE`, `DELETE`, and `MERGE` from Doris were not.
 
