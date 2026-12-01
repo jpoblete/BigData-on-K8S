@@ -13,10 +13,10 @@ Keep it next to `warehouse-profile.md` and `trino-iceberg-runbook.md`.
 |---|---|
 | Doris 4.1.5, 1 FE + 3 BE, Doris Operator 26.0.1 | Working |
 | `hive` catalog (Kerberized HMS + HDFS HA) | Working: `hive.demo.clickstream` returns 56,000 rows |
-| `iceberg` catalog (Iceberg REST, `:9001/iceberg`) | Lists databases; table reads fail (see below) |
-| Iceberg tables through the `hive` catalog | Fails (see below) |
+| `iceberg` catalog (through the metastore, like Trino) | Working: `default.iceberg_orc_3_1` 1,000 rows, `spark_lab.orders` 100,000 rows |
+| Iceberg tables through the `hive` catalog | Working: `hive.default.iceberg_orc_3_1` 1,000 rows |
 | Hue editor (Doris, MySQL protocol), one Doris account per user | Working |
-| Writes: Doris tables and Hive tables (`hive.doris_lab`) | Working; Trino reads the Hive rows Doris wrote |
+| Writes: Doris, Hive (`hive.doris_lab`), and Iceberg (`iceberg.doris_lab`) tables | Working; Trino reads back the Hive and Iceberg rows Doris wrote |
 
 ## Start and stop
 
@@ -59,8 +59,6 @@ All Doris configuration is in `overlays/warehouse/doris/`:
 
 Outside the overlay:
 
-- `overlays/warehouse/hivemetastore/networkpolicy.yaml`: port 9001 (Iceberg REST, SIMPLE auth) now admits
-  `app=doris` pods as well as `app=spark`.
 - `overlays/warehouse/hue/configmap.yaml`: the `[[[doris]]]` interpreter.
 
 ## Symptoms and root causes
@@ -71,8 +69,8 @@ Outside the overlay:
 | `LoginException: Unable to obtain password from user` | The operator mounts `kerberosInfo` keytabs at `/etc/keytab`, whatever `keytabPath` says, and `/etc/doris` holds the FE config. | `hadoop.kerberos.keytab = /etc/keytab/doris.keytab`. |
 | `TTransportException: GSS initiate failed` | `hive/_HOST` expands to the URI host. Service `hivemetastore` has no `hive/<service>` principal. | List the pod FQDNs (`hivemetastore-0/1.hivemetastore-headless...`) in `hive.metastore.uris`. |
 | `mismatched input 'default'` | `default` is a reserved word in Doris SQL. | Quote it: ``iceberg.`default`.iceberg_orc_3_1``. |
-| `AccessControlException: Client cannot authenticate via:[TOKEN, KERBEROS]` on any Iceberg REST table | Open. The REST catalog lists namespaces (SIMPLE auth), but the FE's Iceberg file IO reads HDFS without the keytab. Neither the `hadoop.kerberos.*` nor the `hdfs.authentication.*` properties, nor `fs.hdfs.support=true`, change it. | Not fixed. Next: FE debug logging, or test Doris 3.1.x. |
-| `TTransportException` reading `hive.default.iceberg_orc_3_1` | Doris loads Iceberg tables in HMS through Iceberg's own `HiveClientPool`, and the metastore drops that connection. It is not the Hive 4 `get_table` error (no `Invalid method name`). | Not fixed. Use the REST catalog once it reads HDFS. |
+| `AccessControlException: Client cannot authenticate via:[TOKEN, KERBEROS]` on any table of an Iceberg **REST** catalog (`iceberg.catalog.type = rest`, `:9001/iceberg`) | The REST catalog lists namespaces (SIMPLE auth), but Doris 4.1.5 then reads HDFS without Kerberos. Neither `hadoop.kerberos.*`, `hdfs.authentication.*`, nor `fs.hdfs.support=true` changes it. | Use `iceberg.catalog.type = hms`, as Trino does. Doris's metastore client works with Hive 4 (no `get_table` call), so the REST catalog Spark needs is not needed here. |
+| `TTransportException` reading Iceberg tables (`hive.default.iceberg_orc_3_1`) | Doris loads Iceberg tables through Iceberg's own `HiveClientPool`, which opens a non-SASL metastore connection unless the client Kerberos settings are explicit. Not the Hive 4 `get_table` error (no `Invalid method name`). | `hive.metastore.authentication.type = kerberos`, `hive.metastore.client.principal`, `hive.metastore.client.keytab` in both catalogs. |
 | `SAWarning: Exception attempting to detect unicode returns` in Hue | SQLAlchemy's MySQL dialect probes with a `CAST(... CHARACTER SET ...)` that Doris does not parse. | Harmless; queries run. |
 
 ## Users, privileges, and writes
@@ -92,9 +90,10 @@ Passwords: `./hiveCtl.sh get passwd warehouse <alias>`. Add users with
 - `internal`: SELECT, LOAD, ALTER, CREATE, DROP, SHOW VIEW. Doris-native tables, for example
   `internal.doris_lab.events_by_country` (`DISTRIBUTED BY HASH(...) BUCKETS 3`, `replication_num = 3`).
 - `hive`: the same. `CREATE DATABASE`, `CREATE TABLE ... ENGINE=hive`, `INSERT INTO`, `INSERT OVERWRITE`.
-- `iceberg`: SELECT and SHOW VIEW only.
+- `iceberg`: the same. `CREATE TABLE`, `INSERT INTO` (Iceberg format v2 by default), for example
+  `iceberg.doris_lab.events_by_device`.
 
-Hive writes, what to know:
+Hive and Iceberg writes, what to know:
 
 - HMS and HDFS see the Kerberos principal `doris`, not the Doris user. Files are owned by `doris`, and Ranger and
   HDFS permissions cannot tell Doris users apart. Doris grants are the only per-user control.
@@ -155,9 +154,9 @@ lead comes from here. A fair comparison needs a larger table.
 
 Engine and catalogs:
 
-- **Iceberg cannot be read.** The REST catalog lists namespaces, but every table read fails on HDFS Kerberos
-  (`Client cannot authenticate via:[TOKEN, KERBEROS]`). Iceberg tables through the `hive` catalog fail too
-  (`TTransportException`). Trino, Impala, and Spark remain the Iceberg engines.
+- **Iceberg goes through the metastore, not the REST catalog.** The Iceberg REST catalog (`:9001`) cannot read
+  Kerberized HDFS from Doris 4.1.5. The metastore route reads and writes the same tables Spark, Trino, and Impala
+  use, so nothing is lost, but REST-only features (vended credentials, REST commit semantics) are not used.
 - **Single NameNode workaround.** Doris requires two NameNodes in an HA nameservice, so `catalogs.sql` declares
   `nn2` as a copy of `nn1`. Revisit it if the NameNode address changes or a second NameNode is added.
 - **`default` is reserved** in Doris SQL; quote it (`` hive.`default`.t ``).
@@ -171,14 +170,14 @@ Security:
   Doris grants (`doris_rw`) are the only per-user control. There is no Ranger plugin for Doris here.
 - **`admin` is a Doris superuser.** Doris ships a built-in `admin` user with full rights; reusing the name for
   Hue's `admin` gives that Hue user Doris ADMIN, not just `doris_rw`.
-- **Iceberg REST trusts a header.** The Iceberg REST port uses SIMPLE auth (`x-actor-username`); the NetworkPolicy
-  now admits `app=doris` pods as well as Spark.
 
 Writes:
 
-- **Only where `doris` may write.** hiveCtl prepares `doris_lab.db` and `/user/doris`. Another Hive database needs
-  its own `doris`-owned directory before `CREATE DATABASE`.
-- **Hive ACID tables are read-only** from Doris. Iceberg is read-only by grant (and unreadable for now).
+- **Only where `doris` may write.** hiveCtl prepares `doris_lab.db` and `/user/doris`. Another database needs its
+  own `doris`-owned directory before `CREATE DATABASE`, and Doris cannot write into tables under directories other
+  engines own (for example `demo.db`, owned by `trino`).
+- **Hive ACID tables are read-only** from Doris.
+- **Iceberg writes were tested with `INSERT INTO` only;** `UPDATE`, `DELETE`, and `MERGE` from Doris were not.
 
 Hue:
 

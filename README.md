@@ -49,12 +49,13 @@ The **`warehouse`** profile now has Trino and Impala next to Hive, and **Spark**
 
 - **Doris 4.1.5** through the Doris Operator 26.0.1 (1 FE, 3 BE). Opt-in: `./hiveCtl.sh start warehouse doris`.
 - **`hive` catalog** over the Kerberized metastore and HDFS (`doris/doris.warehouse.svc.cluster.local@WAREHOUSE.LAB`). On `demo.clickstream` it matched Trino's results and was about 3x faster warm, on a table too small to measure scans.
-- **Writes:** Doris tables, and Hive tables in `hive.doris_lab` (Trino reads them back).
+- **`iceberg` catalog** through the metastore, like Trino: reads the same Iceberg tables as Spark, Trino, and Impala (`spark_lab.orders`, `default.iceberg_orc_3_1`).
+- **Writes:** Doris tables, and Hive and Iceberg tables in `doris_lab` (Trino reads them back).
 - **Hue:** a **Doris editor** (MySQL protocol, FE port 9030) where each Hue user logs in with their own Doris account (`role doris_rw`). Passwords: `./hiveCtl.sh get passwd warehouse doris-user-<name>`.
 - **Limitations:**
-  - **Iceberg can't be read** yet (REST catalog lists databases; table reads fail on HDFS Kerberos).
+  - Iceberg uses the metastore, not the Iceberg REST catalog, which can't read Kerberized HDFS from Doris 4.1.5.
   - Users log in with Doris passwords, not Kerberos. HMS and HDFS see every Doris user as the `doris` principal, so Ranger doesn't apply and Doris grants are the only per-user control.
-  - Hive writes only where `doris` owns the HDFS directory; Hive ACID tables are read-only.
+  - Writes only where `doris` owns the HDFS directory; Hive ACID tables are read-only.
   - Hue's `admin` maps to Doris's built-in superuser `admin`.
 
 Guide, with every limitation and fix: [Doris evaluation](docs/doris-evaluation.md).

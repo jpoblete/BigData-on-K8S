@@ -10,6 +10,10 @@ CREATE CATALOG hive PROPERTIES (
   'hive.metastore.uris' = 'thrift://hivemetastore-0.hivemetastore-headless.warehouse.svc.cluster.local:9083,thrift://hivemetastore-1.hivemetastore-headless.warehouse.svc.cluster.local:9083',
   'hive.metastore.sasl.enabled' = 'true',
   'hive.metastore.kerberos.principal' = 'hive/_HOST@WAREHOUSE.LAB',
+  -- Without these the Iceberg HiveCatalog under the hms catalog opens a non-SASL connection (TTransportException).
+  'hive.metastore.authentication.type' = 'kerberos',
+  'hive.metastore.client.principal' = 'doris/doris.warehouse.svc.cluster.local@WAREHOUSE.LAB',
+  'hive.metastore.client.keytab' = '/etc/keytab/doris.keytab',
   -- HDFS /tmp is hive-owned 700, so INSERT stages under the doris home instead of /tmp/.doris_staging.
   'hive.staging_dir' = '/user/doris/.doris_staging',
   'hadoop.security.authentication' = 'kerberos',
@@ -25,19 +29,19 @@ CREATE CATALOG hive PROPERTIES (
   'dfs.data.transfer.protection' = 'authentication'
 );
 
--- Iceberg REST catalog (SIMPLE auth: the metastore trusts x-actor-username, so it needs no keytab).
--- Data files are still on Kerberized HDFS.
+-- Iceberg through the metastore (like Trino's iceberg catalog). The REST catalog (:9001) lists namespaces, but
+-- Doris 4.1.5 then reads HDFS without Kerberos (Client cannot authenticate via:[TOKEN, KERBEROS]).
+-- Doris's metastore client works with Hive 4 (no get_table call).
 DROP CATALOG IF EXISTS iceberg;
 CREATE CATALOG iceberg PROPERTIES (
   'type' = 'iceberg',
-  'iceberg.catalog.type' = 'rest',
-  'uri' = 'http://hivemetastore.warehouse.svc.cluster.local:9001/iceberg',
-  'header.x-actor-username' = 'doris',
-  -- Doris 4 reads REST-catalog storage settings only from the hdfs.authentication.* names.
-  'fs.hdfs.support' = 'true',
-  'hdfs.authentication.type' = 'kerberos',
-  'hdfs.authentication.kerberos.principal' = 'doris/doris.warehouse.svc.cluster.local@WAREHOUSE.LAB',
-  'hdfs.authentication.kerberos.keytab' = '/etc/keytab/doris.keytab',
+  'iceberg.catalog.type' = 'hms',
+  'hive.metastore.uris' = 'thrift://hivemetastore-0.hivemetastore-headless.warehouse.svc.cluster.local:9083,thrift://hivemetastore-1.hivemetastore-headless.warehouse.svc.cluster.local:9083',
+  'hive.metastore.sasl.enabled' = 'true',
+  'hive.metastore.kerberos.principal' = 'hive/_HOST@WAREHOUSE.LAB',
+  'hive.metastore.authentication.type' = 'kerberos',
+  'hive.metastore.client.principal' = 'doris/doris.warehouse.svc.cluster.local@WAREHOUSE.LAB',
+  'hive.metastore.client.keytab' = '/etc/keytab/doris.keytab',
   'hadoop.security.authentication' = 'kerberos',
   'hadoop.kerberos.principal' = 'doris/doris.warehouse.svc.cluster.local@WAREHOUSE.LAB',
   'hadoop.kerberos.keytab' = '/etc/keytab/doris.keytab',
@@ -51,9 +55,9 @@ CREATE CATALOG iceberg PROPERTIES (
   'dfs.data.transfer.protection' = 'authentication'
 );
 
--- Role for the per-user Doris accounts (HIVECTL_DORIS_USERS) used from Hue: read/write on Doris tables and Hive
--- tables, read-only on Iceberg. Hive writes reach HMS and HDFS as the doris principal, not as the Doris user.
+-- Role for the per-user Doris accounts (HIVECTL_DORIS_USERS) used from Hue: read/write on Doris, Hive, and Iceberg
+-- tables. Hive and Iceberg writes reach HMS and HDFS as the doris principal, not as the Doris user.
 CREATE ROLE IF NOT EXISTS doris_rw;
 GRANT SELECT_PRIV, LOAD_PRIV, ALTER_PRIV, CREATE_PRIV, DROP_PRIV, SHOW_VIEW_PRIV ON internal.*.* TO ROLE 'doris_rw';
 GRANT SELECT_PRIV, LOAD_PRIV, ALTER_PRIV, CREATE_PRIV, DROP_PRIV, SHOW_VIEW_PRIV ON hive.*.* TO ROLE 'doris_rw';
-GRANT SELECT_PRIV, SHOW_VIEW_PRIV ON iceberg.*.* TO ROLE 'doris_rw';
+GRANT SELECT_PRIV, LOAD_PRIV, ALTER_PRIV, CREATE_PRIV, DROP_PRIV, SHOW_VIEW_PRIV ON iceberg.*.* TO ROLE 'doris_rw';
