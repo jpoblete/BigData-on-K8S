@@ -83,4 +83,9 @@
       <name>dfs.web.authentication.kerberos.keytab</name>
       <value>/home/hadoop/host-service.keytab</value>
    </property>
+   <!-- Ranger HDFS authorization (ranger-hdfs-plugin.yaml, service warehouse_hdfs). Unmatched paths keep POSIX checks. -->
+   <property>
+      <name>dfs.namenode.inode.attributes.provider.class</name>
+      <value>org.apache.ranger.authorization.hadoop.RangerHdfsAuthorizer</value>
+   </property>
 </configuration>

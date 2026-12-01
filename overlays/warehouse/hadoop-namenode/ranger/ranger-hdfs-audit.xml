@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Usage Notice: This project is not meant for commercial use without permission and proper credit. -->
+<!-- Author: j.martinez.poblete@gmail.com -->
+<!-- Ranger audit to the NameNode log only (no Solr in the lab). -->
+<configuration>
+   <property>
+      <name>xasecure.audit.is.enabled</name>
+      <value>true</value>
+   </property>
+   <property>
+      <name>xasecure.audit.destination.log4j</name>
+      <value>true</value>
+   </property>
+   <property>
+      <name>xasecure.audit.destination.log4j.logger</name>
+      <value>ranger.audit</value>
+   </property>
+   <property>
+      <name>xasecure.audit.destination.solr</name>
+      <value>false</value>
+   </property>
+   <property>
+      <name>xasecure.audit.destination.db</name>
+      <value>false</value>
+   </property>
+</configuration>

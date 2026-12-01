@@ -14,6 +14,22 @@ patches:
   - path: statefulset-hadoop-conf.yaml
   - path: statefulset-startup.yaml
   - path: statefulset-log-volume.yaml
+  - path: statefulset-kerberos.yaml
+  - patch: |-
+      - op: replace
+        path: /data/hadoop-core-site.xml
+        value: |
+          <?xml version="1.0" encoding="UTF-8"?>
+          <?xml-stylesheet type="text/xsl" href="configuration.xsl"?>
+          <configuration>
+            <property>
+              <name>hadoop.security.authentication</name>
+              <value>kerberos</value>
+            </property>
+          </configuration>
+    target:
+      kind: ConfigMap
+      name: ranger
   - patch: |-
       - op: replace
         path: /metadata/namespace

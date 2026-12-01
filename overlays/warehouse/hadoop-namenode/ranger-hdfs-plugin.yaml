@@ -1,0 +1,62 @@
+# Usage Notice: This project is not meant for commercial use without permission and proper credit.
+# Author: j.martinez.poblete@gmail.com
+# Ranger 2.4.0 HDFS plugin on the stock apache/hadoop:3.4.1 NameNode: an init container fetches the plugin jars
+# from Maven Central (matching Ranger Admin 2.4.0), and HADOOP_CLASSPATH adds them plus ranger-hdfs-*.xml.
+# hdfs-site.xml sets dfs.namenode.inode.attributes.provider.class to RangerHdfsAuthorizer.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: hadoop-namenode
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: ranger-hdfs-plugin
+          image: apache/hadoop:3.4.1
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              m=https://repo1.maven.org/maven2
+              cd /ranger-lib
+              # Not in Hadoop 3.4.1, and each one missing makes the NameNode exit with NoClassDefFoundError:
+              # jersey-client 1.19, Codehaus Jackson 1.9 and commons-lang 2.6 (Ranger REST client), gethostname4j
+              # and JNA (plugin start-up). scripts/ranger-hdfs-plugin-preflight.sh checks the list off the NameNode.
+              for jar in \
+                org/codehaus/jackson/jackson-core-asl/1.9.13/jackson-core-asl-1.9.13.jar \
+                org/codehaus/jackson/jackson-mapper-asl/1.9.13/jackson-mapper-asl-1.9.13.jar \
+                org/codehaus/jackson/jackson-jaxrs/1.9.13/jackson-jaxrs-1.9.13.jar \
+                org/codehaus/jackson/jackson-xc/1.9.13/jackson-xc-1.9.13.jar \
+                com/kstruct/gethostname4j/1.0.0/gethostname4j-1.0.0.jar \
+                net/java/dev/jna/jna/5.7.0/jna-5.7.0.jar \
+                net/java/dev/jna/jna-platform/5.7.0/jna-platform-5.7.0.jar \
+                org/apache/ranger/ranger-hdfs-plugin/2.4.0/ranger-hdfs-plugin-2.4.0.jar \
+                org/apache/ranger/ranger-plugins-common/2.4.0/ranger-plugins-common-2.4.0.jar \
+                org/apache/ranger/ranger-plugins-audit/2.4.0/ranger-plugins-audit-2.4.0.jar \
+                org/apache/ranger/ranger-plugins-cred/2.4.0/ranger-plugins-cred-2.4.0.jar \
+                com/sun/jersey/jersey-client/1.19.4/jersey-client-1.19.4.jar \
+                commons-lang/commons-lang/2.6/commons-lang-2.6.jar; do
+                [ -s "$(basename "${jar}")" ] || curl -sfSL --retry 3 -o "$(basename "${jar}")" "${m}/${jar}"
+              done
+              ls -l /ranger-lib
+          volumeMounts:
+            - name: ranger-lib
+              mountPath: /ranger-lib
+      containers:
+        - name: hadoop-namenode
+          env:
+            - name: HADOOP_CLASSPATH
+              value: /opt/ranger-hdfs/conf:/opt/ranger-hdfs/lib/*
+          volumeMounts:
+            - name: ranger-lib
+              mountPath: /opt/ranger-hdfs/lib
+              readOnly: true
+            - name: ranger-conf
+              mountPath: /opt/ranger-hdfs/conf
+              readOnly: true
+      volumes:
+        - name: ranger-lib
+          emptyDir: {}
+        - name: ranger-conf
+          configMap:
+            name: hadoop-namenode-ranger

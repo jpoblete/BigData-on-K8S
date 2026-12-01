@@ -1,0 +1,29 @@
+# Usage Notice: This project is not meant for commercial use without permission and proper credit.
+# Author: j.martinez.poblete@gmail.com
+# SPNEGO for Kerberized plugins (HDFS NameNode). Secret ranger-spnego-keytab: hiveCtl ensureRangerSpnegoKeytab.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ranger
+spec:
+  template:
+    spec:
+      containers:
+        - name: ranger
+          volumeMounts:
+            - name: krb5-conf
+              mountPath: /etc/krb5.conf
+              subPath: krb5.conf
+              readOnly: true
+            - name: ranger-spnego-keytab
+              mountPath: /etc/ranger/keytab
+              readOnly: true
+      volumes:
+        - name: krb5-conf
+          configMap:
+            name: kerberos-client
+        - name: ranger-spnego-keytab
+          secret:
+            secretName: ranger-spnego-keytab
+            optional: true
+#EOF

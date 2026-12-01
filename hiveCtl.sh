@@ -660,6 +660,35 @@ function ensureDorisKeytab(){
    kubectl create secret generic doris-keytab -n "${namespace}" --from-file=doris.keytab="${tmpdir}/doris.keytab" \
       --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 }
+# SPNEGO keytab for Ranger Admin (warehouse): Kerberized plugins (HDFS NameNode) download policies from the
+# /secure/ endpoint, which requires Kerberos auth on Ranger Admin.
+function ensureRangerSpnegoKeytab(){
+   local namespace="$1"
+   local realm=""
+   local principals=""
+   local p=""
+   local keytab="/var/lib/krb5kdc/keytabs/ranger-spnego.keytab"
+   local tmpdir=""
+
+   if [ -n "$(kubectl get secret ranger-spnego-keytab -n "${namespace}" -o jsonpath='{.data.spnego\.keytab}' 2>/dev/null)" ]; then
+      return 0
+   fi
+   realm="$(echo "${namespace}" | tr '[:lower:]' '[:upper:]').LAB"
+   principals="HTTP/ranger.${namespace}.svc.cluster.local@${realm} HTTP/ranger-0.ranger-headless.${namespace}.svc.cluster.local@${realm}"
+   waitForReady "${namespace}" "krb5kdc" || return 1
+   echo "Adding Ranger SPNEGO principals (Secret ranger-spnego-keytab) ..."
+   for p in ${principals}; do
+      kubectl exec -n "${namespace}" krb5kdc-0 -- kadmin.local -q "addprinc -randkey ${p}" >/dev/null 2>&1 || true
+   done
+   if ! kubectl exec -n "${namespace}" krb5kdc-0 -- test -f "${keytab}" 2>/dev/null; then
+      kubectl exec -n "${namespace}" krb5kdc-0 -- kadmin.local -q "ktadd -k ${keytab} ${principals}" >/dev/null || return 1
+   fi
+   tmpdir="$(mktemp -d)"
+   trap 'rm -rf "${tmpdir}"' RETURN
+   kubectl exec -n "${namespace}" krb5kdc-0 -- cat "${keytab}" > "${tmpdir}/spnego.keytab" || return 1
+   kubectl create secret generic ranger-spnego-keytab -n "${namespace}" --from-file=spnego.keytab="${tmpdir}/spnego.keytab" \
+      --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+}
 # Run SQL from stdin against the Doris FE (MySQL protocol, port 9030) from a throwaway mysql client pod.
 function dorisSql(){
    local namespace="$1"
@@ -1311,6 +1340,9 @@ function startOverlay(){
             if [ "${HIVECTL_RANGER_REINIT:-0}" = "1" ]; then
                reinitRangerDatabase "${namespace}" || return 1
             fi
+            if [ "${namespace}" = "warehouse" ]; then
+               ensureRangerSpnegoKeytab "${namespace}" || return 1
+            fi
          fi
          if { [ "${namespace}" = "secure" ] || [ "${namespace}" = "warehouse" ]; } && [ "${service}" = "impala" ]; then
             ensureImpalaKeytabs "${namespace}" || return 1
@@ -1353,6 +1385,9 @@ function startOverlay(){
                ensureRangerSecrets "${namespace}" || return 1
                if [ "${HIVECTL_RANGER_REINIT:-0}" = "1" ]; then
                   reinitRangerDatabase "${namespace}" || return 1
+               fi
+               if [ "${namespace}" = "warehouse" ]; then
+                  ensureRangerSpnegoKeytab "${namespace}" || return 1
                fi
             fi
             applyOverlayKustomize "${overlay_path}" || return 1

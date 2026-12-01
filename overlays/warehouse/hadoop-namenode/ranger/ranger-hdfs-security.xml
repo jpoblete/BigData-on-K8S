@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Usage Notice: This project is not meant for commercial use without permission and proper credit. -->
+<!-- Author: j.martinez.poblete@gmail.com -->
+<!-- Ranger HDFS plugin on the NameNode: policies from service warehouse_hdfs (scripts/warehouse-ranger-bootstrap-hdfs.sh). -->
+<configuration>
+   <property>
+      <name>ranger.plugin.hdfs.service.name</name>
+      <value>warehouse_hdfs</value>
+   </property>
+   <property>
+      <name>ranger.plugin.hdfs.policy.source.impl</name>
+      <value>org.apache.ranger.admin.client.RangerAdminRESTClient</value>
+   </property>
+   <property>
+      <name>ranger.plugin.hdfs.policy.rest.url</name>
+      <value>http://ranger.warehouse.svc.cluster.local:6080</value>
+   </property>
+   <property>
+      <name>ranger.plugin.hdfs.policy.pollIntervalMs</name>
+      <value>30000</value>
+   </property>
+   <!-- Last downloaded policies; the NameNode enforces these when Ranger Admin is down. -->
+   <property>
+      <name>ranger.plugin.hdfs.policy.cache.dir</name>
+      <value>/hdfs/ranger/policycache</value>
+   </property>
+   <property>
+      <name>ranger.plugin.hdfs.policy.rest.client.connection.timeoutMs</name>
+      <value>10000</value>
+   </property>
+   <property>
+      <name>ranger.plugin.hdfs.policy.rest.client.read.timeoutMs</name>
+      <value>30000</value>
+   </property>
+   <!-- Fall back to HDFS owner/group/other permissions where no Ranger policy matches, so existing access is kept. -->
+   <property>
+      <name>xasecure.add-hadoop-authorization</name>
+      <value>true</value>
+   </property>
+</configuration>
