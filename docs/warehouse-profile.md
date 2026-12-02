@@ -98,6 +98,8 @@ Not yet verified: running a query end to end through Hue's UI for both Hive and 
 
 Known cosmetic issue: the Tables panel shows orange warnings for queries that use `catalog.schema.table` names or `WITH`. Hue 4.12 takes the editor's SQL dialect from the interpreter section name, ignores a `dialect=` key, and ships no `trino` parser, so the Trino editor uses the generic parser. That parser reads `hive.demo.clickstream` as table `demo` in database `hive`, and treats `WITH` names as tables. Renaming the section to `[[[presto]]]` picks the Presto parser and removes the warnings, but results then never show: the editor only tracks Trino's `next_uri` when the type is `trino` (tried and reverted 2026-11-21). With the right schema selected in the editor, short table names (`FROM clickstream`) avoid the first warning.
 
+The right assist panel ("Tables") is not reliable outside Hive and Impala. For Trino and Doris it usually stays empty or fills in only sometimes (it cannot resolve three-part names); Postgres, MySQL, and Oracle have not been tested. Hue has no setting to turn it off: collapse it with the chevron at its top edge (remembered per browser, for all editors).
+
 Pin the Hue image by digest (`overlays/warehouse/hue/statefulset.yaml`). With `gethue/hue:latest`, each node keeps whichever build it pulled first, and a pod that moves to a node with an older build fails every login against the newer schema ("Field 'session_hash' doesn't have a default value").
 
 ## Trino SQL vs HiveQL
