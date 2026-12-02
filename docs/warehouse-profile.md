@@ -153,8 +153,15 @@ Reads are remote. `impalad` and the DataNode have different pod IPs, so Impala d
 
 HDFS access is as user `impala`, a `supergroup` member created by the NameNode setup script. Clients connect to Service `impala` (`21050` HS2 protocol, `21000` Beeswax, `25000` web UI) with Kerberos:
 
+The impalad image ships no `impala-shell`; use Hue's Impala editor, or a client with Kerberos (a ticket for any
+`WAREHOUSE.LAB` principal). Connect to the Service name, not a pod: impalad serves clients as
+`impala/impala.warehouse.svc.cluster.local`, so a ticket for `impala/impalad-0...` fails with
+`found in keytab but does not match`:
+
 ```bash
-kubectl -n warehouse exec -it impalad-0 -- impala-shell -k -i impalad-0.impala-headless.warehouse.svc.cluster.local
+impala-shell -k -i impala.warehouse.svc.cluster.local:21000
+# or Python (pip install impyla kerberos pure-sasl):
+python -c "from impala.dbapi import connect; c=connect(host='impala.warehouse.svc.cluster.local', port=21050, auth_mechanism='GSSAPI', kerberos_service_name='impala').cursor(); c.execute('select count(*) from demo.clickstream'); print(c.fetchall())"
 ```
 
 Hue has an **Impala** editor (`[impala]` in `overlays/warehouse/hue/configmap.yaml`): the HS2 protocol on Service `impala:21050` with Hue's own Kerberos ticket, no impersonation (queries run as `hue`). Any impalad can coordinate:
