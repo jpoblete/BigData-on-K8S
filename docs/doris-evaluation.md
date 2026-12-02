@@ -134,6 +134,9 @@ options='{"url": "mysql://${USER}:${PASSWORD}@doris-fe-service.warehouse.svc.clu
 - The left panel shows the `internal` catalog. Query external tables with three-part names
   (`hive.demo.clickstream`), or `SWITCH hive;` first.
 - Hue highlights with its MySQL dialect, so Doris-only syntax may be flagged even though it runs.
+- The right assist panel ("Tables") is not reliable: it often stays empty for Doris (it cannot resolve
+  three-part names such as `iceberg.default.t`) and fills in only sometimes. Hue 4.11 has no setting to turn it
+  off; collapse it with the chevron at its top edge (remembered per browser, for all editors).
 
 ## Doris vs Trino on `demo.clickstream`
 
