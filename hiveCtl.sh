@@ -380,8 +380,11 @@ function ensureCassandraTrinoRole(){
    local result=""
 
    secret_value(){ kubectl get secret "$1" -n "${namespace}" -o jsonpath="{.data.${2//./\\.}}" | base64 -d; }
+   local principal="cassandra/cassandra-0.cassandra-headless.${namespace}.svc.cluster.local@$(echo "${namespace}" | tr '[:lower:]' '[:upper:]').LAB"
+   # The startup ticket in cassandra-0 expires after a day; kinit from the pod keytab first.
    # shellcheck disable=SC2016
-   result="$(kubectl exec -i cassandra-0 -n "${namespace}" -c cassandra -- python3 - <<'PY'
+   result="$(kubectl exec -i cassandra-0 -n "${namespace}" -c cassandra -- \
+      sh -c "kinit -kt /etc/cassandra/keytab/cassandra-0.keytab ${principal} && exec python3 -" <<'PY'
 import socket, sys, time
 from cassandra import ConsistencyLevel
 from cassandra.auth import AuthProvider, SaslAuthenticator
