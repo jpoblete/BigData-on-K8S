@@ -193,6 +193,62 @@ Hue's **Jobs → Queries** tab (Job Browser, `daemon_api_port=25000`) lists quer
 
 On a cluster whose KDC predates Impala, `start warehouse impala` re-applies the KDC host list, creates the missing `impala/*` principals, and refreshes `kerberos-keytabs`.
 
+## Replacing Sqoop and Oozie
+
+Neither is deployed, and both are blacklisted in Hue (`app_blacklist`). Sqoop runs imports as MapReduce jobs and
+Oozie launches every action on YARN; this lab has no YARN, and Sqoop was retired to the Apache Attic in 2021.
+
+### Database ↔ lake copies (instead of Sqoop)
+
+Trino already has `postgres`, `mysql`, and `oracle` catalogs next to `hive` and `iceberg`, so a copy is one SQL
+statement. Verified 2026-12-02 with `bigdata.sample_customers` (3 rows) in each database:
+
+```sql
+-- Import (sqoop import): database table -> Hive table
+CREATE TABLE hive.demo.customers AS SELECT * FROM postgres.bigdata.sample_customers;
+
+-- Export (sqoop export): lake table -> database table
+CREATE TABLE postgres.bigdata.customers_export AS SELECT * FROM hive.demo.customers;
+
+-- Incremental append (sqoop --incremental append): use Iceberg
+CREATE TABLE iceberg.demo.customers AS SELECT * FROM postgres.bigdata.sample_customers WHERE id <= 2;
+INSERT INTO iceberg.demo.customers
+SELECT * FROM postgres.bigdata.sample_customers
+WHERE id > (SELECT coalesce(max(id), 0) FROM iceberg.demo.customers);
+
+-- Upsert (sqoop --incremental lastmodified --merge-key): MERGE on Iceberg
+MERGE INTO iceberg.demo.customers t USING mysql.bigdata.sample_customers s ON t.id = s.id
+WHEN MATCHED THEN UPDATE SET name = s.name, city = s.city
+WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.name, s.city);
+```
+
+What to know:
+
+- **Target database directory.** Trino writes to HDFS as `trino`, so the Hive database must be one it can write:
+  `demo` works; `default` (owned by `hive`) fails with `Error creating ORC file`.
+- **Hive tables are create-only from Trino.** `INSERT INTO` an existing Hive table fails with `Cannot write to
+  non-managed Hive table`. Use Iceberg for anything incremental; it supports `INSERT`, `MERGE`, `UPDATE`, and
+  `DELETE`, and Spark, Impala, Hive, and Doris read the result.
+- **No saved jobs or last-value tracking.** Sqoop's `--last-value` bookkeeping becomes the `max(id)` (or
+  `max(updated_at)`) subquery above, and the job definition becomes a scheduled SQL file (next section).
+- **Large copies.** Trino reads a JDBC table in a single split. For big tables use Spark's JDBC reader with
+  `partitionColumn`/`numPartitions`, the closest match to Sqoop's parallel mappers (not tested here).
+- **Doris** can do the same through JDBC catalogs (`CREATE CATALOG pg PROPERTIES ("type"="jdbc", ...)`). None are
+  configured yet; Doris has only `hive` and `iceberg`.
+
+### Scheduling (instead of Oozie)
+
+There is no job orchestrator in this lab. Options, from lightest to heaviest:
+
+- **Kubernetes CronJobs** running `trino --execute`, `beeline`, or `spark-submit` with a keytab. No new services;
+  dependencies between steps go in one script.
+- **Apache Airflow**, the usual Oozie replacement: DAGs with dependencies and retries, a KubernetesExecutor, and
+  Trino, Hive, and Spark operators. Adds its own UI, scheduler, and database, and needs keytabs for Kerberos.
+- **Argo Workflows**: Kubernetes-native DAGs, fewer data-tool integrations.
+
+None of these appears in Hue's left menu; Hue's Scheduler only drives Oozie. Newer Hue releases can schedule
+queries through Hue's own task server (Celery and Redis); not checked for this Hue build.
+
 ## Ports and access
 
 | Service | Port | Note |
