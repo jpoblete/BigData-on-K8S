@@ -43,11 +43,11 @@ The manifests intentionally complete the images at pod startup by installing sma
 
 ## What's New (November 2026)
 
-The **`warehouse`** profile now has Trino and Impala next to Hive, and **Spark** runs in both `secure` and `warehouse`. All engines use the same Kerberized Hive Metastore and HDFS, so Hive, Trino, Impala, and Spark see the same tables, and each has an editor in Hue. **Apache Doris** is being evaluated as a Trino alternative in `warehouse` (opt-in).
+The **`warehouse`** profile now has Trino and Impala next to Hive, and **Spark** runs in both `secure` and `warehouse`. All engines use the same Kerberized Hive Metastore and HDFS, so Hive, Trino, Impala, and Spark see the same tables, and each has an editor in Hue. **Apache Doris** is part of `warehouse` too, next to Trino.
 
-### Apache Doris: evaluated as a Trino alternative
+### Apache Doris: part of the warehouse profile
 
-- **Doris 4.1.5** through the Doris Operator 26.0.1 (1 FE, 3 BE). Opt-in: `./hiveCtl.sh start warehouse doris`.
+- **Doris 4.1.5** through the Doris Operator 26.0.1 (1 FE, 3 BE). Starts and stops with `./hiveCtl.sh start|stop warehouse` (skip it with `HIVECTL_WAREHOUSE_DORIS=0`); on its own: `./hiveCtl.sh start|stop warehouse doris`. No longer a preview.
 - **`hive` catalog** over the Kerberized metastore and HDFS (`doris/doris.warehouse.svc.cluster.local@WAREHOUSE.LAB`). On `demo.clickstream` it matched Trino's results and was about 3x faster warm, on a table too small to measure scans.
 - **`iceberg` catalog** through the metastore, like Trino: reads the same Iceberg tables as Spark, Trino, and Impala (`spark_lab.orders`, `default.iceberg_orc_3_1`).
 - **Writes:** Doris tables, and Hive and Iceberg tables in `doris_lab` (Trino reads them back).
@@ -55,11 +55,11 @@ The **`warehouse`** profile now has Trino and Impala next to Hive, and **Spark**
 - **Limitations:**
   - Iceberg uses the metastore, not the Iceberg REST catalog, which can't read Kerberized HDFS from Doris 4.1.5.
   - Users log in with Doris passwords, not Kerberos. HMS and HDFS see every Doris user as the `doris` principal, so Doris grants are the only per-user control.
-- **Ranger HDFS plugin on the `warehouse` NameNode:** a Ranger policy lets the `doris` principal write any external Hive/Iceberg database (for example `demo.db`, owned by `trino`); POSIX permissions apply elsewhere. Ranger Admin now accepts Kerberos (SPNEGO) so the Kerberized NameNode can download policies. See [Ranger, Phase 3](docs/secure-ranger.md#phase-3--hdfs-plugin).
-  - Writes only where `doris` owns the HDFS directory; Hive ACID tables are read-only.
+  - Hive ACID tables are read-only.
   - Hue's `admin` maps to Doris's built-in superuser `admin`.
+- **Ranger HDFS plugin on the `warehouse` NameNode:** a Ranger policy lets the `doris` principal write any external Hive/Iceberg database (for example `demo.db`, owned by `trino`); POSIX permissions apply elsewhere. Ranger Admin now accepts Kerberos (SPNEGO) so the Kerberized NameNode can download policies. See [Ranger, Phase 3](docs/secure-ranger.md#phase-3--hdfs-plugin).
 
-Guide, with every limitation and fix: [Doris evaluation](docs/doris-evaluation.md).
+Guide, with every limitation and fix: [Doris runbook](docs/doris-evaluation.md).
 
 ### Trino: one engine for the lake and the databases
 
@@ -117,7 +117,7 @@ Full methodology, SQL, and tables: **[docs/benchmark-llap-acid-2026-11.md](docs/
 
 Read **Profiles** in order (simplest first). UIs and kind setup are grouped under **[Browser UIs & kind](#browser-uis-and-kind-standalone--mini--llap--secure--warehouse)**.
 
-- [**What's New (Nov 2026)**](#whats-new-november-2026) — Trino and Impala in `warehouse`; Spark, Spark SQL in Hue, and Iceberg in `secure` and `warehouse`; Apache Doris evaluation
+- [**What's New (Nov 2026)**](#whats-new-november-2026) — Trino and Impala in `warehouse`; Spark, Spark SQL in Hue, and Iceberg in `secure` and `warehouse`; Apache Doris in `warehouse`
 - [**LLAP & ACID benchmark (Nov 2026)**](docs/benchmark-llap-acid-2026-11.md) — **real-cluster** timings: analytical + transactional workloads
 - [Images by profile](#images-by-profile)
 - [Prerequisites](#prerequisites) · [Hardware](#hardware-requirements)

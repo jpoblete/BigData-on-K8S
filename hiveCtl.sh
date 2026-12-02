@@ -1106,6 +1106,11 @@ function overlayActive(){
    local namespace="${target%_*}"
    local service="${target#*_}"
 
+   # The Doris operator labels its StatefulSets with app.doris.ownerreference/name, not app=doris.
+   if [ "${service}" = "doris" ]; then
+      kubectl get doriscluster doris -n "${namespace}" >/dev/null 2>&1
+      return $?
+   fi
    names="$(kubectlNames statefulsets -n "${namespace}" --selector="app=${service}")" || return 2
    if [ -n "${names}" ]; then
       return 0
@@ -2979,7 +2984,7 @@ function startStack(){
          components+=(zookeeper hivemetastore llapdaemon hiveserver2 impala spark hue)
          ;;
       warehouse)
-         # Startup order: KDC -> ZooKeeper/Hadoop -> Cassandra ring + trino DC -> MySQL/Postgres/Oracle -> Ranger -> HMS -> LLAP -> HS2 -> Impala -> Trino -> Spark -> Hue
+         # Startup order: KDC -> ZooKeeper/Hadoop -> Cassandra ring + trino DC -> MySQL/Postgres/Oracle -> Ranger -> HMS -> LLAP -> HS2 -> Impala -> Trino -> Doris -> Spark -> Hue
          ensureKrb5Secrets "${namespace}" || return 1
          ensureHueSecrets "${namespace}" || return 1
          ensureAdminSecrets "${namespace}" || return 1
@@ -2987,7 +2992,11 @@ function startStack(){
          if [ "${HIVECTL_WAREHOUSE_RANGER:-1}" = "1" ]; then
             components+=(ranger)
          fi
-         components+=(hivemetastore llapdaemon hiveserver2 impala trino spark hue)
+         components+=(hivemetastore llapdaemon hiveserver2 impala trino)
+         if [ "${HIVECTL_WAREHOUSE_DORIS:-1}" = "1" ]; then
+            components+=(doris)
+         fi
+         components+=(spark hue)
          ;;
       *)
          components=(hadoop mysql hivemetastore hiveserver2)
@@ -3049,8 +3058,12 @@ function stopStack(){
          components+=(mysql hadoop-namenode krb5kdc)
          ;;
       warehouse)
-         # Reverse of startStack: Hue -> Spark -> Trino -> Impala -> HS2 -> LLAP -> HMS -> Ranger -> Oracle/Postgres/MySQL -> Cassandra -> Hadoop/ZK -> KDC
-         components=(hue spark trino impala hiveserver2 llapdaemon hivemetastore)
+         # Reverse of startStack: Hue -> Spark -> Doris -> Trino -> Impala -> HS2 -> LLAP -> HMS -> Ranger -> Oracle/Postgres/MySQL -> Cassandra -> Hadoop/ZK -> KDC
+         components=(hue spark)
+         if overlayActive "warehouse_doris"; then
+            components+=(doris)
+         fi
+         components+=(trino impala hiveserver2 llapdaemon hivemetastore)
          overlayActive "warehouse_ranger"
          if [ $? -eq 0 ]; then
             components+=(ranger)

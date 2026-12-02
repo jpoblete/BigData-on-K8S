@@ -1,10 +1,11 @@
-# Apache Doris in the warehouse profile (Trino alternative evaluation)
+# Apache Doris in the warehouse profile
 
 Usage Notice: This project is not meant for commercial use without permission and proper credit.
 Author: j.martinez.poblete@gmail.com
 
-This runbook records how Apache Doris was deployed next to Trino in the `warehouse` profile, how it reaches the
-Kerberized metastore and HDFS, the failure modes found along the way, and a first comparison with Trino.
+Doris is a regular `warehouse` component (no longer a preview): it starts and stops with the profile. This
+runbook records how it is deployed next to Trino, how it reaches the Kerberized metastore and HDFS, the failure
+modes found along the way, and a first comparison with Trino.
 Keep it next to `warehouse-profile.md` and `trino-iceberg-runbook.md`.
 
 ## Status (December 2026)
@@ -21,7 +22,10 @@ Keep it next to `warehouse-profile.md` and `trino-iceberg-runbook.md`.
 ## Start and stop
 
 ```bash
-./hiveCtl.sh start warehouse doris     # operator, DorisCluster, users, catalogs
+./hiveCtl.sh start warehouse           # whole profile; Doris starts after Trino
+./hiveCtl.sh stop warehouse            # whole profile; Doris stops before Trino
+HIVECTL_WAREHOUSE_DORIS=0 ./hiveCtl.sh start warehouse   # profile without Doris
+./hiveCtl.sh start warehouse doris     # Doris alone: operator, DorisCluster, users, catalogs
 ./hiveCtl.sh stop warehouse doris      # deletes the DorisCluster; PVCs and the operator stay
 ```
 
@@ -195,13 +199,15 @@ Hue:
 
 Operations:
 
-- **Opt-in component.** `./hiveCtl.sh start warehouse` does not start Doris; run `start warehouse doris`.
+- **Part of the profile.** `./hiveCtl.sh start|stop warehouse` includes Doris; `HIVECTL_WAREHOUSE_DORIS=0` skips
+  it on start. It adds 7 CPU / 22 GiB of requests (see Resources).
 - **The operator stays.** `stop warehouse doris` deletes the DorisCluster but keeps the operator (namespace
   `doris`, cluster-scoped CRD and webhooks), the PVCs, and the Doris metadata (users, grants, internal tables).
 - **Changing `authSecret` restarts the BEs** once (first start and after a stop/start).
 - **hiveCtl SQL uses a throwaway pod** (`mysql:8.4`), so the image must be pullable.
-- **Not verified:** `./hiveCtl.sh status` for Doris (the operator's StatefulSets may not carry `app=doris`), and
-  `backup`/`restore` of the Doris PVCs.
+- **Active check.** The operator's StatefulSets don't carry `app=doris`, so hiveCtl treats Doris as active when
+  the DorisCluster `doris` exists.
+- **Not verified:** `backup`/`restore` of the Doris PVCs.
 
 Evaluation:
 
