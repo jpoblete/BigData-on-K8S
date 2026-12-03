@@ -115,8 +115,34 @@ data:
     # Gunicorn cleanup kills. Schema is migrated in init; run supervisor only.
     export KRB5CCNAME=/usr/share/hue/desktop/conf/krb5cc
     /config/render-hue-ini.sh
+    /usr/share/hue/build/env/bin/python /config/patch-sqlalchemy-passwords.py
     cd /usr/share/hue
     exec ./build/env/bin/supervisor
+  # SQLAlchemy connectors with a "password_dir" option read ${PASSWORD} from <password_dir>/<Hue username>
+  # when the editor sends none, instead of prompting. Idempotent; fails loudly if Hue's code changed.
+  patch-sqlalchemy-passwords.py: |
+    import sys
+    path = "/usr/share/hue/desktop/libs/notebook/src/notebook/connectors/sql_alchemy.py"
+    marker = "# password_dir lookup"
+    anchor = "        if not auth_provided:\n          raise AuthenticationRequired("
+    lookup = (
+        "        " + marker + "\n"
+        "        if not auth_provided and self.options.get('password_dir'):\n"
+        "          import os, re as _re\n"
+        "          if _re.match(r'^[A-Za-z0-9._-]+$', vars['USER']):\n"
+        "            _pw_file = os.path.join(self.options['password_dir'], vars['USER'])\n"
+        "            if os.path.isfile(_pw_file):\n"
+        "              with open(_pw_file) as _f:\n"
+        "                vars['PASSWORD'] = _f.read().strip()\n"
+        "              auth_provided = True\n"
+    )
+    src = open(path).read()
+    if marker in src:
+        sys.exit(0)
+    if anchor not in src:
+        sys.exit("sql_alchemy.py layout changed; password_dir patch not applied")
+    open(path, "w").write(src.replace(anchor, lookup + anchor, 1))
+    print("Patched sql_alchemy.py with the password_dir lookup")
   hue.ini.template: |
     [desktop]
     secret_key=__HUE_SECRET_KEY__
@@ -184,6 +210,10 @@ data:
     use_sasl=true
     security_enabled=true
 
+    # SQL dashboards (beta) on the editor interpreters; the Solr side stays off (search is blacklisted).
+    [dashboard]
+    has_sql_enabled=true
+
     [notebook]
     enable_all_interpreters=false
     interpreters_shown_on_wheel=hive,impala,sparksql,doris
@@ -204,10 +234,10 @@ data:
     name=Trino
     interface=trino
     options='{"url": "http://trino.warehouse.svc.cluster.local:8080", "trino_user": "hue", "catalog": "hive", "schema": "default"}'
-    # Doris speaks the MySQL protocol (FE port 9030); mysqlclient ships in the Hue image. ${USER}/${PASSWORD} make
-    # Hue ask each user for their own Doris account (./hiveCtl.sh get passwd warehouse doris-user-<name>).
-    # Query other catalogs as hive.demo.t or iceberg.db.t.
+    # Doris speaks the MySQL protocol (FE port 9030); mysqlclient ships in the Hue image. Each Hue user logs in
+    # as the Doris user of the same name; the password comes from Secret hue-doris-passwords (password_dir).
+    # Hue users without a Doris account still get the prompt. Query other catalogs as hive.demo.t or iceberg.db.t.
     [[[doris]]]
     name=Doris
     interface=sqlalchemy
-    options='{"url": "mysql://${USER}:${PASSWORD}@doris-fe-service.warehouse.svc.cluster.local:9030/"}'
+    options='{"url": "mysql://${USER}:${PASSWORD}@doris-fe-service.warehouse.svc.cluster.local:9030/", "password_dir": "/etc/hue/doris-passwords"}'

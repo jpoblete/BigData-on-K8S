@@ -618,6 +618,7 @@ function ensureDorisSecrets(){
    local key=""
    local user=""
    local patch=""
+   local args=""
    local keys="doris-root-password doris-admin-password"
 
    ensureSecrets "${namespace}" || return 1
@@ -635,6 +636,14 @@ function ensureDorisSecrets(){
    kubectl create secret generic doris-admin -n "${namespace}" --type=kubernetes.io/basic-auth \
       --from-literal=username=doris_admin \
       --from-literal=password="$(kubectl get secret hive-credentials -n "${namespace}" -o jsonpath='{.data.doris-admin-password}' | base64 -d)" \
+      --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+   # Hue mounts this (key = Hue username) so its Doris editor logs in without prompting.
+   args=""
+   for user in $(dorisUsers); do
+      args="${args} --from-literal=${user}=$(kubectl get secret hive-credentials -n "${namespace}" -o jsonpath="{.data.doris-user-${user}-password}" | base64 -d)"
+   done
+   # shellcheck disable=SC2086
+   kubectl create secret generic hue-doris-passwords -n "${namespace}" ${args} \
       --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 }
 # Shared Doris principal doris/doris.<ns>.svc.cluster.local in Secret doris-keytab (key doris.keytab). FE and

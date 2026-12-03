@@ -20,6 +20,8 @@ spec:
     spec:
       serviceAccountName: hue
       automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 1000
       initContainers:
         - name: hue-db-init
           image: mysql:8.4
@@ -165,7 +167,15 @@ spec:
             - name: hue-hive-conf
               mountPath: /usr/share/hue/desktop/conf/hive
               readOnly: true
+            - name: hue-doris-passwords
+              mountPath: /etc/hue/doris-passwords
+              readOnly: true
       volumes:
+        - name: hue-doris-passwords
+          secret:
+            secretName: hue-doris-passwords
+            optional: true
+            defaultMode: 0440
         - name: hue-conf
           emptyDir: {}
         - name: hue-config
