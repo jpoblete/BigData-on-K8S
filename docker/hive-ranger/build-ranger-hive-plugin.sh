@@ -130,7 +130,21 @@ copy_admin_rest_jars(){
   rm -rf "${admin_lib}"
 }
 
+# Hive 4 sends a null action type for some objects (USE <db> from Hue); getAccessType switches on it unguarded.
+patch_null_action_type(){
+  local f="${SRC}/hive-agent/src/main/java/org/apache/ranger/authorization/hive/authorizer/RangerHiveAuthorizer.java"
+  grep -q 'objectActionType == null' "${f}" && return 0
+  grep -q '^        switch (objectActionType) {' "${f}" || { echo "RangerHiveAuthorizer layout changed; null patch not applied" >&2; exit 1; }
+  sed -i.bak 's/^        switch (objectActionType) {/        if (objectActionType == null) {\
+            objectActionType = HivePrivObjectActionType.OTHER;\
+        }\
+\
+        switch (objectActionType) {/' "${f}"
+  rm -f "${f}.bak"
+}
+
 ensure_ranger_source
+patch_null_action_type
 
 echo "Building Ranger Hive plugin (hive-agent) from ${RANGER_GIT_REF} ..."
 run_mvn "hive-agent"

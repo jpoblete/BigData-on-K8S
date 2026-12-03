@@ -10,7 +10,7 @@ patches:
   - patch: |-
       - op: replace
         path: /spec/template/spec/containers/0/image
-        value: jpoblete73/hive-ranger:4-nightly@sha256:ef899a716a172a9735eb43659872085eed3e84930317a409ea2773c3a6d367c4
+        value: jpoblete73/hive-ranger:4-nightly@sha256:7d7ce7186b24dfa9f0f4a995d9ed4356e8bc84c05d7498b96e9e327cfd1dc01e
     target:
       kind: StatefulSet
       name: hiveserver2
