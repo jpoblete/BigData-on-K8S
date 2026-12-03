@@ -107,9 +107,16 @@ policies = {
     "all - database, table, column": hive_accesses,
     "all - database, udf": hive_accesses,
     "all - url": ["read", "write"],
+    "all - global": ["tempudfadmin"],
 }
 for name, accesses in policies.items():
     found = exists("/public/v2/api/service/%s/policy/%s" % (service, urllib.request.quote(name)))
+    if not found and name == "all - global":
+        # Not a default policy in this Ranger; Hue's editor needs TEMPUDFADMIN on [global].
+        found = req("POST", "/public/v2/api/policy", {
+            "service": service, "name": name, "isEnabled": True,
+            "resources": {"global": {"values": ["*"]}}, "policyItems": [],
+        })
     if not found:
         print("Warning: default policy %r not found in %s" % (name, service), file=sys.stderr)
         continue
