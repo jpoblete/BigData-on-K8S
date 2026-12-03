@@ -6,7 +6,8 @@
 A small Deployment (`lab-health`, `python:3.12-slim` plus `kubectl`) that checks the `warehouse` namespace every
 5 minutes and reports. It never restarts anything.
 
-- **Page:** NodePort `30891` (`http://<node-ip>:30891/`), or `kubectl port-forward svc/lab-health -n warehouse 8892:8080`.
+- **Page:** NodePort `30891` (`http://<node-ip>:30891/`, or `http://<bastion-ip>:30891/` through the bastion's
+  HAProxy NodePort range), or `kubectl port-forward svc/lab-health -n warehouse 8892:8080`.
 - **JSON:** `/api/status`. **Pod logs:** `/logs?pod=hue-0&tail=200` (optional `container=`, `since=1h`).
   **All logs:** `/logs/bundle?since=1h` downloads a tar.gz with every container's logs.
 - **Problems** also go to the pod log: `kubectl logs deploy/lab-health -n warehouse`.
