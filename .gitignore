@@ -7,3 +7,4 @@ backups/
 *.tmp
 target/
 chat.txt
+__pycache__/
