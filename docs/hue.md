@@ -23,9 +23,14 @@ query history lives: [Tracking queries from Hue](hue-query-tracking.md).
 | Table importer | Left menu, Importer | Creates a table from a CSV file in HDFS or uploaded from your computer. |
 | Doris editor login | Editor, Doris (`warehouse`) | No password prompt: a local patch to Hue's SQLAlchemy connector reads the Doris password for the Hue user from Secret `hue-doris-passwords`. Recheck it when the Hue image changes. [Details](doris-evaluation.md#hue-editor). |
 
-File browser, table browser, saved queries, history, link sharing, gists, and the dashboard page were verified
-through the API (below). The importer, parameterized queries, charts, and building a dashboard were checked in
-the browser.
+File browser, table browser, query execution, saved queries, history, link sharing, gists, and the dashboard
+page were verified through the API (below). In the browser, the `${city=Madrid}` input field appears for
+parameterized queries. The importer, result charts, and building a dashboard are not verified yet.
+
+With the Ranger Hive authorizer on HiveServer2, the Ranger 2.4 plugin must tolerate Hive 4's empty action type
+on `USE <db>`, which Hue sends before each query; otherwise every Hive query from Hue fails with
+`NullPointerException ... "objectActionType" is null`. The `jpoblete73/hive-ranger:4-nightly` image is patched
+([`docker/hive-ranger`](../docker/hive-ranger)).
 
 ## Doesn't work here
 
