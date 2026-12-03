@@ -13,15 +13,15 @@ RUN rm -f /opt/hive/lib/javax.ws.rs-api-2.0.1.jar /opt/hive/lib/jersey-multipart
     /opt/hive/hcatalog/share/webhcat/svr/lib/javax.ws.rs-api-2.0.1.jar \
  && cp /opt/hive/lib/jakarta.ws.rs-api-2.1.6.jar /opt/hive/lib/000-ranger-jakarta.ws.rs-api-2.1.6.jar \
  && mkdir -p /opt/hive/beeline-client \
- && if [ -f /opt/hive/lib/hive-beeline-*-standalone.jar ]; then \
-      mv /opt/hive/lib/hive-beeline-*-standalone.jar /opt/hive/beeline-client/; \
+ && if ls /opt/hive/lib/hive-beeline-*-standalone.jar >/dev/null 2>&1; then \
+      mv /opt/hive/lib/hive-beeline-*-standalone.jar /opt/hive/beeline-client/ \
+      && mv /opt/hive/bin/beeline /opt/hive/bin/beeline-via-hive \
+      && printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' \
+         'jar=$(echo /opt/hive/beeline-client/hive-beeline-*-standalone.jar)' \
+         'export JLINE_TERMINAL=dumb' \
+         'exec java -Djavax.security.auth.useSubjectCredsOnly=false -Dorg.jline.terminal.type=dumb -jar "${jar}" "$@"' > /opt/hive/bin/beeline \
+      && chmod +x /opt/hive/bin/beeline; \
     fi \
- && mv /opt/hive/bin/beeline /opt/hive/bin/beeline-via-hive \
- && printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' \
-    'jar=$(echo /opt/hive/beeline-client/hive-beeline-*-standalone.jar)' \
-    'export JLINE_TERMINAL=dumb' \
-    'exec java -Djavax.security.auth.useSubjectCredsOnly=false -Dorg.jline.terminal.type=dumb -jar "${jar}" "$@"' > /opt/hive/bin/beeline \
- && chmod +x /opt/hive/bin/beeline \
  && find /opt/hadoop -path '*/lib/jersey-*.jar' -delete \
  && mkdir -p /opt/hive/ranger/policycache && chown -R hive:hive /opt/hive/ranger 2>/dev/null || true
 USER hive

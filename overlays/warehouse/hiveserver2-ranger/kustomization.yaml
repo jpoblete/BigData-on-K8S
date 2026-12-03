@@ -1,0 +1,25 @@
+# Usage Notice: This project is not meant for commercial use without permission and proper credit.
+# Author: j.martinez.poblete@gmail.com
+# HS2 with the Ranger Hive authorizer (service warehouse_hive). Default on; HIVECTL_WAREHOUSE_RANGER_HS2=0 uses
+# ../hiveserver2. Image: docker/hive-ranger built on the apache/hive digest HMS runs, pushed to Docker Hub.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../hiveserver2
+patches:
+  - patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/image
+        value: jpoblete73/hive-ranger:4-nightly@sha256:ef899a716a172a9735eb43659872085eed3e84930317a409ea2773c3a6d367c4
+    target:
+      kind: StatefulSet
+      name: hiveserver2
+configMapGenerator:
+  - name: hivemetastore
+    behavior: merge
+    files:
+      - hive-site-ranger-addon.xml=../../secure/hiveserver2-ranger/hive-site-ranger-addon.xml
+      - ranger-hive-audit.xml=../../secure/hiveserver2-ranger/ranger-hive-audit.xml
+      - ranger-hive-policymgr-ssl.xml=../../secure/hiveserver2-ranger/ranger-hive-policymgr-ssl.xml
+      - ranger-hive-security.xml
+#EOF

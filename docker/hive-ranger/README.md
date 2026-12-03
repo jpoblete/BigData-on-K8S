@@ -12,6 +12,12 @@ docker build -t hive-on-k8s/hive-ranger:2.4.0-nightly .
 
 **Apple Silicon:** Ranger **2.4.0** plugin build is Java-only (any arch). The Hive base remains **`apache/hive:nightly`** (often arm64 on Mac). **`hiveCtl.sh start secure hiveserver2`** with **`HIVECTL_SECURE_RANGER_HS2=1`** runs **`kind load docker-image`** for the tag when it exists locally (skip with **`HIVECTL_KIND_LOAD=0`**).
 
+## `warehouse` (Docker Hub)
+
+`warehouse` pulls `jpoblete73/hive-ranger:4-nightly` (public), built with `docker buildx --platform linux/amd64` on
+the `apache/hive` digest HMS runs. See [secure-ranger.md, Done in warehouse](../../docs/secure-ranger.md#done-in-warehouse).
+When the Hive build has no `hive-beeline-*-standalone.jar`, the image keeps the stock `bin/beeline`.
+
 ## Deploy on `secure`
 
 1. Ranger Admin running (`./hiveCtl.sh start secure ranger`).

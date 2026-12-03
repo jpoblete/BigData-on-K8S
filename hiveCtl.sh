@@ -709,6 +709,9 @@ function ensureWarehouseRangerHdfsBootstrap(){
    echo "Applying Ranger HDFS bootstrap (warehouse_hdfs) ..."
    bash "${HIVECTL_ROOT}/scripts/warehouse-ranger-bootstrap-hdfs.sh" "${namespace}" \
       || echo "Warning: Ranger HDFS bootstrap failed; rerun scripts/warehouse-ranger-bootstrap-hdfs.sh ${namespace}"
+   echo "Applying Ranger Hive bootstrap (warehouse_hive) ..."
+   bash "${HIVECTL_ROOT}/scripts/warehouse-ranger-bootstrap-hive.sh" "${namespace}" \
+      || echo "Warning: Ranger Hive bootstrap failed; HS2 denies everything until it runs: scripts/warehouse-ranger-bootstrap-hive.sh ${namespace}"
 }
 # Run SQL from stdin against the Doris FE (MySQL protocol, port 9030) from a throwaway mysql client pod.
 function dorisSql(){
@@ -1246,6 +1249,14 @@ function secureHiveserver2OverlayPath(){
       echo "./overlays/secure/hiveserver2/"
    fi
 }
+# warehouse HS2: Ranger Hive authorizer by default (needs Ranger); HIVECTL_WAREHOUSE_RANGER_HS2=0 for plain HS2.
+function warehouseHiveserver2OverlayPath(){
+   if [ "${HIVECTL_WAREHOUSE_RANGER:-1}" = "1" ] && [ "${HIVECTL_WAREHOUSE_RANGER_HS2:-1}" = "1" ]; then
+      echo "./overlays/warehouse/hiveserver2-ranger/"
+   else
+      echo "./overlays/warehouse/hiveserver2/"
+   fi
+}
 function applyOverlayKustomize(){
    local overlay_path="$1"
    local manifest=""
@@ -1299,6 +1310,9 @@ function startOverlay(){
       if [ "${HIVECTL_SECURE_RANGER_HS2:-0}" = "1" ]; then
          echo "HS2 overlay: Ranger Hive plugin (Phase 2); image ${HIVE_RANGER_IMAGE:-hive-on-k8s/hive-ranger:2.4.0-nightly}"
       fi
+   fi
+   if [ "${target}" = "warehouse_hiveserver2" ]; then
+      overlay_path="$(warehouseHiveserver2OverlayPath)"
    fi
 
    ensureDeployPrerequisitesOnce || return 1

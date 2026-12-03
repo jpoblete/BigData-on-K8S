@@ -147,6 +147,38 @@ Plugin REST URL: **`http://ranger.secure.svc.cluster.local:6080`**. Service name
 
 **Metastore (Hive 4):** Optional **`hive.metastore.pre.event.listeners`** with `HiveMetaStoreAuthorizer` after HS2 policies work ([HIVE-21753](https://issues.apache.org/jira/browse/HIVE-21753)).
 
+### Done in `warehouse`
+
+HiveServer2 on `warehouse` runs the Ranger Hive authorizer by default (Cloudera layout: `doAs=false`, Ranger
+checks the session user, work runs as `hive`).
+
+- **Image:** `jpoblete73/hive-ranger:4-nightly` on Docker Hub (public), pinned by digest in
+  `overlays/warehouse/hiveserver2-ranger/kustomization.yaml`. Built from `docker/hive-ranger` for `linux/amd64` on
+  the same `apache/hive` digest the metastore runs:
+  ```bash
+  cd docker/hive-ranger && ./build-ranger-hive-plugin.sh   # only if dist/jars is missing
+  docker buildx build --platform linux/amd64 --build-arg HIVE_BASE=apache/hive@<digest HMS runs> \
+    -t jpoblete73/hive-ranger:4-nightly --push .
+  ```
+  Then update the digest in the kustomization.
+- **Overlay:** `overlays/warehouse/hiveserver2-ranger` (reuses the `secure` addon, audit, and SSL XML;
+  `ranger-hive-security.xml` points at service `warehouse_hive`). hiveCtl picks it when Ranger is part of the
+  profile; `HIVECTL_WAREHOUSE_RANGER_HS2=0` (or `HIVECTL_WAREHOUSE_RANGER=0`) uses plain `overlays/warehouse/hiveserver2`.
+- **Policy download:** over SPNEGO as `hive` (Ranger Admin already accepts Kerberos for the HDFS plugin), so no Ranger
+  admin password is stored on HS2. Cache: `/opt/hive/ranger/policycache/hiveServer2_warehouse_hive.json`.
+- **Service and policies:** `scripts/warehouse-ranger-bootstrap-hive.sh` (idempotent; run by
+  `./hiveCtl.sh start warehouse ranger`) creates `warehouse_hive` with `policy.download.auth.users=hive` and adds
+  `admin`, `hive`, and `hue` with full access to Ranger's default policies (`all - database, table, column`,
+  `all - database, udf`, `all - url`). Ranger allows one policy per resource set, so lab users go into those
+  defaults. Everyone else is denied until a policy names them.
+- **Verified 2026-12-03:** `hive` ran `select count(*) from demo.clickstream` (56,000 rows); a throwaway principal
+  `rangertest` got `HiveAccessControlException Permission denied: user [rangertest] does not have [SELECT]
+  privilege on [demo/clickstream]`.
+- **Scope:** only HiveServer2 (and Hue's Hive editor through it). Trino, Impala, Spark Thrift, and Doris don't go
+  through HS2; Impala's own Ranger support and the `secure` profile are next. Apache Ranger has no Spark plugin.
+- **New users:** add a Kerberos principal (`kadmin.local -q "addprinc <user>"` in `krb5kdc-0`) for direct clients,
+  create the Ranger user, and grant it in a Ranger policy. Hue users need only the Ranger user and policy.
+
 ## Phase 3 — HDFS plugin
 
 Done in **`warehouse`** (not yet `secure`):
