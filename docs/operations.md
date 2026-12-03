@@ -3,6 +3,22 @@
 > Usage Notice: This project is not meant for commercial use without permission and proper credit.
 > Author: j.martinez.poblete@gmail.com
 
+## Admin-only access
+
+> [!WARNING]
+> `hiveCtl.sh`, `kubectl` on the profile namespaces, and the bastion are for cluster admins only.
+
+What `hiveCtl.sh` (or plain `kubectl`) gives you:
+
+- **Every password.** `./hiveCtl.sh get passwd <profile> <alias>` prints any lab password. Secret
+  `hive-credentials` holds all of them; `hue-doris-passwords` holds every Doris user's password.
+- **Kerberos admin.** It runs `kadmin.local` in `krb5kdc-0`, so it can create principals and export keytabs,
+  including service keytabs (`hdfs`, `hive`, `doris`, ...) that act as superusers of those services.
+- **Pod access.** `kubectl exec` into Hue, the NameNode, or the KDC bypasses Hue logins, Ranger, and Doris grants.
+
+End users get only Hue (their Hue login), JDBC/ODBC endpoints, or Kerberos clients with their own principal. Don't
+copy the repo's kubeconfig, Secrets, or keytabs to user machines.
+
 ## Data safety
 
 ### Kind disk space (`ImagePullBackOff`)
