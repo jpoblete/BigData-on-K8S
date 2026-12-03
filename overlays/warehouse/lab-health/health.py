@@ -43,7 +43,7 @@ LOG_PATTERNS = {
     "disk": r"No space left on device",
 }
 DISK_WARN, DISK_CRIT = 80, 90
-SKIP_LOG_PODS = re.compile(r"-exec-\d+$")  # short-lived Spark executors
+SKIP_LOG_PODS = re.compile(r"-exec-\d+$|^lab-health-")  # short-lived Spark executors, and this pod during rollouts
 
 state = {"started": None, "finished": None, "checks": [], "running": False}
 lock = threading.Lock()
@@ -182,7 +182,7 @@ def check_hdfs(results):
     script = ('export KRB5CCNAME=/tmp/krb5cc_labhealth; '
               'kinit -kt /home/hadoop/host-service.keytab hdfs/$(hostname -f)@%s && '
               '/opt/hadoop/bin/hdfs dfsadmin -safemode get && /opt/hadoop/bin/hdfs dfsadmin -report '
-              '| grep -E "Live datanodes|Missing blocks|corrupt replicas|DFS Used%" | head -5'
+              '| grep -E "Live datanodes|Missing blocks|corrupt replicas|DFS Used%%" | head -5'
               % REALM)
     rc, out, err = kubectl("exec", "hadoop-namenode-0", "-c", "hadoop-namenode", "--", "bash", "-c", script, timeout=120)
     if rc:
