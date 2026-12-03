@@ -232,6 +232,10 @@ What to know:
   `hive.non-managed-table-writes-enabled=true` (set in `trino/hive.properties`) to `INSERT` into them.
   `UPDATE`/`DELETE`/`MERGE` need transactional (managed ACID) Hive tables, which Trino cannot create. Use Iceberg
   for upserts.
+- **Iceberg tables: INSERT from every engine.** Verified 2026-12-03 on a table created in Hive
+  (`CREATE TABLE demo.ice_hive (...) STORED BY ICEBERG`, external, Parquet, format v2): Hive, Trino
+  (`iceberg.demo.ice_hive`), Spark, and Doris each inserted a row, and all four rows were visible in Hive. Hive
+  also inserts into Iceberg tables created by Trino.
 - **No saved jobs or last-value tracking.** Sqoop's `--last-value` bookkeeping becomes the `max(id)` (or
   `max(updated_at)`) subquery above, and the job definition becomes a scheduled SQL file.
 
