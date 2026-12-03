@@ -11,7 +11,7 @@ The **`warehouse`** profile now has Trino and Impala next to Hive, and **Spark**
 - **`hive` catalog** over the Kerberized metastore and HDFS (`doris/doris.warehouse.svc.cluster.local@WAREHOUSE.LAB`). On `demo.clickstream` it matched Trino's results and was about 3x faster warm, on a table too small to measure scans.
 - **`iceberg` catalog** through the metastore, like Trino: reads the same Iceberg tables as Spark, Trino, and Impala (`spark_lab.orders`, `default.iceberg_orc_3_1`).
 - **Writes:** Doris tables, and Hive and Iceberg tables in `doris_lab` (Trino reads them back).
-- **Hue:** a **Doris editor** (MySQL protocol, FE port 9030) where each Hue user logs in with their own Doris account (`role doris_rw`). Passwords: `./hiveCtl.sh get passwd warehouse doris-user-<name>`.
+- **Hue:** a **Doris editor** (MySQL protocol, FE port 9030) where each Hue user logs in with their own Doris account (`role doris_rw`). Hue fills in the password from Secret `hue-doris-passwords` (a local Hue patch; see [doris-evaluation.md](doris-evaluation.md#hue-editor)), so there is no prompt. For other clients: `./hiveCtl.sh get passwd warehouse doris-user-<name>`.
 - **Limitations:**
   - Iceberg uses the metastore, not the Iceberg REST catalog, which can't read Kerberized HDFS from Doris 4.1.5.
   - Users log in with Doris passwords, not Kerberos. HMS and HDFS see every Doris user as the `doris` principal, so Doris grants are the only per-user control.

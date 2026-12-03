@@ -21,6 +21,7 @@ query history lives: [Tracking queries from Hue](hue-query-tracking.md).
 | Gists | Editor, Share as gist | A read-only link to one SQL snippet (`enable_gist`, default on). |
 | SQL dashboards (beta) | Left menu, Dashboard | Turned on with `[dashboard] has_sql_enabled=true` on `warehouse`. |
 | Table importer | Left menu, Importer | Creates a table from a CSV file in HDFS or uploaded from your computer. |
+| Doris editor login | Editor, Doris (`warehouse`) | No password prompt: a local patch to Hue's SQLAlchemy connector reads the Doris password for the Hue user from Secret `hue-doris-passwords`. Recheck it when the Hue image changes. [Details](doris-evaluation.md#hue-editor). |
 
 File browser, table browser, saved queries, history, link sharing, gists, and the dashboard page were verified
 through the API (below). The importer, parameterized queries, charts, and building a dashboard were checked in

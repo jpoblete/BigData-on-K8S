@@ -48,6 +48,7 @@ Typical keys in Secret **`hive-credentials`** (namespace = profile name):
 | `hue-admin-password` | Hue UI user **`admin`**; Hue's init container applies it on every start (`./hiveCtl.sh get passwd <profile> hue-admin`) |
 | `hue-mysql-password`, `hue-secret-key` | **`standalone`**, **`mini`**, **`llap`**, **`secure`**, and **`warehouse`** Hue |
 | `krb5-master-password`, `krb5-kadmin-password` | **`secure`** MIT KDC only |
+| `doris-root-password`, `doris-admin-password`, `doris-user-<name>-password` | **`warehouse`** Doris `root`, `doris_admin`, and one per `HIVECTL_DORIS_USERS` entry (`./hiveCtl.sh get passwd warehouse doris-user-<name>`). hiveCtl copies the per-user ones into Secret **`hue-doris-passwords`**, which Hue reads so its Doris editor logs in without a prompt ([Hue editor](doris-evaluation.md#hue-editor)) |
 
 **Hue `admin` password.** The Secret is the source of truth: on every Hue start, the `hue-migrate` init container creates or updates Django user `admin` to match `hue-admin-password`. New clusters (and existing ones that lack the key) get a generated value on `./hiveCtl.sh start`; read it with `./hiveCtl.sh get passwd <profile> hue-admin`. A password changed in the Hue UI works only until the next Hue restart, when it is reset to the Secret value, and `get passwd` keeps showing the Secret value in the meantime (Hue stores only a hash, so a UI change can't be copied back). To change it:
 

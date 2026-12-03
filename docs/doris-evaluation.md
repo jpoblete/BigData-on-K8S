@@ -33,7 +33,8 @@ HIVECTL_WAREHOUSE_DORIS=0 ./hiveCtl.sh start warehouse   # profile without Doris
 
 1. Creates the Doris passwords in `hive-credentials` (`doris-root-password`, `doris-admin-password`, and
    `doris-user-<name>-password` for each `HIVECTL_DORIS_USERS` entry, default `admin hue`) and the
-   `kubernetes.io/basic-auth` Secret `doris-admin`.
+   `kubernetes.io/basic-auth` Secret `doris-admin`, plus Secret `hue-doris-passwords` (one key per Doris user,
+   value = its password) for the Hue editor.
 2. Adds the principal `doris/doris.warehouse.svc.cluster.local@WAREHOUSE.LAB` to the KDC and stores its keytab
    in Secret `doris-keytab` (key `doris.keytab`), and creates the HDFS paths
    `/warehouse/tablespace/external/hive/doris_lab.db` and `/user/doris` owned by `doris`.
@@ -125,12 +126,34 @@ Doris speaks the MySQL protocol on FE port 9030, and the Hue image already has `
 [[[doris]]]
 name=Doris
 interface=sqlalchemy
-options='{"url": "mysql://${USER}:${PASSWORD}@doris-fe-service.warehouse.svc.cluster.local:9030/"}'
+options='{"url": "mysql://${USER}:${PASSWORD}@doris-fe-service.warehouse.svc.cluster.local:9030/", "password_dir": "/etc/hue/doris-passwords"}'
 ```
 
-- `${PASSWORD}` makes Hue ask for a Doris user and password on the first query of a session (the user field
-  defaults to the Hue login). Hue caches one connection per user.
-- Doris has no Kerberos user login; Kerberos is only used between Doris and HMS/HDFS.
+Each Hue user logs in to Doris as the Doris user of the same name, with no password prompt. Stock Hue can't do
+that: with `${PASSWORD}` in the URL it asks every user for a password on the first query of a session. Doris has
+no Kerberos user login (Kerberos is only used between Doris and HMS/HDFS), so Hue's Kerberos ticket can't be
+reused either. The repo adds a password lookup instead:
+
+- `./hiveCtl.sh start warehouse` writes Secret `hue-doris-passwords`: one key per `HIVECTL_DORIS_USERS` entry,
+  value = that user's `doris-user-<name>-password` from `hive-credentials`.
+- The Hue StatefulSet mounts it at `/etc/hue/doris-passwords` (`defaultMode: 0440`, pod `fsGroup: 1000`, so the
+  `hue` user can read it; `optional: true`, so Hue starts without it).
+- `patch-sqlalchemy-passwords.py` (in the Hue ConfigMap) runs in `entrypoint.sh` before Hue starts and patches
+  `desktop/libs/notebook/src/notebook/connectors/sql_alchemy.py`:
+  - When the editor sends no password and the interpreter has a `password_dir` option, it reads
+    `<password_dir>/<Hue username>` (names limited to `[A-Za-z0-9._-]`).
+  - It removes `password_dir` from the options passed to SQLAlchemy's `create_engine()`, which rejects unknown keys.
+  - It is idempotent. If a Hue image changes that code, the script exits with an error and Hue does not start,
+    rather than silently falling back to the prompt. Check it when bumping the pinned Hue image.
+- Only interpreters with `password_dir` use the lookup; Doris is the only one. Hue users without a Doris account
+  of the same name still get the prompt.
+- To add a user: `HIVECTL_DORIS_USERS="admin hue alice" ./hiveCtl.sh start warehouse doris`. A running Hue pod
+  picks up the updated Secret without a restart (about a minute).
+- Trade-off: anyone who can read the Secret, or exec into the Hue pod, can read every Doris user's password.
+
+Other notes:
+
+- Hue caches one connection per user.
 - The left panel shows the `internal` catalog. Query external tables with three-part names
   (`hive.demo.clickstream`), or `SWITCH hive;` first.
 - Hue highlights with its MySQL dialect, so Doris-only syntax may be flagged even though it runs.
@@ -175,7 +198,8 @@ Engine and catalogs:
 Security:
 
 - **No Kerberos for users.** Doris authenticates users with its own passwords; Kerberos is only used between
-  Doris and HMS/HDFS. Hue users type a Doris password on first use.
+  Doris and HMS/HDFS. Hue fills in the Doris password from Secret `hue-doris-passwords` (see
+  [Hue editor](#hue-editor)); other clients (MySQL protocol, JDBC) still need the password.
 - **Hadoop sees one identity.** Every read and write reaches HMS and HDFS as `doris/doris.warehouse.svc.cluster.local`.
   Files written from Doris are owned by `doris`, and Ranger and HDFS permissions cannot tell Doris users apart.
   Doris grants (`doris_rw`) are the only per-user control. Ranger authorizes the `doris` principal on HDFS, but
@@ -197,8 +221,9 @@ Hue:
 - The left panel shows only the `internal` catalog; use three-part names or `SWITCH hive;`.
 - Highlighting uses the MySQL dialect, so Doris-only syntax may be flagged; SQLAlchemy logs a harmless
   `SAWarning` on connect.
-- The per-user login prompt was confirmed in Hue's connector code and with direct SQLAlchemy connections, not by
-  clicking through the browser.
+- Login without a prompt was verified in the browser (log out, log back in, run a Doris query) and through Hue's
+  connector in the pod (`current_user()` = `'admin'@'%'`).
+- The password lookup is a local patch to Hue's code; recheck it when the Hue image changes.
 
 Operations:
 

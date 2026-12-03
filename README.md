@@ -46,7 +46,7 @@ The manifests intentionally complete the images at pod startup by installing sma
 The **`warehouse`** profile runs Hive, Trino, Impala, Spark, and Apache Doris on one Kerberized Hive Metastore and
 HDFS, so every engine sees the same tables, and each has an editor in Hue. Spark and Impala also run in `secure`.
 
-- **Apache Doris 4.1.5** reads and writes Hive and Iceberg tables, with per-user Doris accounts in Hue. [Doris runbook](docs/doris-evaluation.md)
+- **Apache Doris 4.1.5** reads and writes Hive and Iceberg tables, with per-user Doris accounts in Hue (no password prompt; Hue reads them from a Secret). [Doris runbook](docs/doris-evaluation.md)
 - **Trino 484** queries the lake (`hive`, `iceberg`), Cassandra, MySQL, PostgreSQL, and Oracle. [Database catalogs](docs/trino-database-catalogs.md) · [Iceberg runbook](docs/trino-iceberg-runbook.md)
 - **Impala 4.5.3** next to the DataNodes, patched for the Hive 4 metastore. [Impala](docs/warehouse-profile.md#impala)
 - **Spark 3.5.9** on Kubernetes (no YARN), Iceberg 1.12, and a Spark SQL editor in Hue. [Spark and Iceberg](docs/spark-iceberg.md)
