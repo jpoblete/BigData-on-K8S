@@ -96,7 +96,7 @@ else:
     print("created %s" % service)
 
 # Ranger rejects policies that name unknown users.
-for user in ("doris",):
+for user in ("doris", "trino", "spark"):
     if not exists("/xusers/users/userName/" + user):
         req("POST", "/xusers/secure/users", {
             "name": user, "firstName": user, "password": "Unused-" + base64.b16encode(os.urandom(8)).decode(),
@@ -107,9 +107,9 @@ for user in ("doris",):
 policies = [
     {
         "name": "warehouse external - doris",
-        "description": "Doris (doris/doris.<ns>.svc.cluster.local) reads and writes Hive and Iceberg tables in any external database.",
+        "description": "Doris, Trino, and Spark read and write Hive and Iceberg tables in any external database, including default.",
         "resources": {"path": {"values": ["/warehouse/tablespace/external/hive"], "isRecursive": True}},
-        "users": ["doris"],
+        "users": ["doris", "trino", "spark"],
     },
 ]
 for p in policies:

@@ -57,7 +57,7 @@ The **`warehouse`** profile now has Trino and Impala next to Hive, and **Spark**
   - Users log in with Doris passwords, not Kerberos. HMS and HDFS see every Doris user as the `doris` principal, so Doris grants are the only per-user control.
   - Hive ACID tables are read-only.
   - Hue's `admin` maps to Doris's built-in superuser `admin`.
-- **Ranger HDFS plugin on the `warehouse` NameNode:** a Ranger policy lets the `doris` principal write any external Hive/Iceberg database (for example `demo.db`, owned by `trino`); POSIX permissions apply elsewhere. Ranger Admin now accepts Kerberos (SPNEGO) so the Kerberized NameNode can download policies. See [Ranger, Phase 3](docs/secure-ranger.md#phase-3--hdfs-plugin).
+- **Ranger HDFS plugin on the `warehouse` NameNode:** a Ranger policy lets the `doris`, `trino`, and `spark` principals write any external Hive/Iceberg database (for example `demo.db`, owned by `trino`); POSIX permissions apply elsewhere. Ranger Admin now accepts Kerberos (SPNEGO) so the Kerberized NameNode can download policies. See [Ranger, Phase 3](docs/secure-ranger.md#phase-3--hdfs-plugin).
 
 Guide, with every limitation and fix: [Doris runbook](docs/doris-evaluation.md).
 

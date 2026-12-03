@@ -201,7 +201,7 @@ Oozie launches every action on YARN; this lab has no YARN, and Sqoop was retired
 ### Database ↔ lake copies (instead of Sqoop)
 
 Trino already has `postgres`, `mysql`, and `oracle` catalogs next to `hive` and `iceberg`, so a copy is one SQL
-statement. Verified 2026-12-02 with `bigdata.sample_customers` (3 rows) in each database:
+statement. Verified 2026-12-02 (Hive `INSERT` and `default` on 2026-12-03) with `bigdata.sample_customers` (3 rows) in each database:
 
 ```sql
 -- Import (sqoop import): database table -> Hive table
@@ -224,17 +224,53 @@ WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.name, s.city);
 
 What to know:
 
-- **Target database directory.** Trino writes to HDFS as `trino`, so the Hive database must be one it can write:
-  `demo` works; `default` (owned by `hive`) fails with `Error creating ORC file`.
-- **Hive tables are create-only from Trino.** `INSERT INTO` an existing Hive table fails with `Cannot write to
-  non-managed Hive table`. Use Iceberg for anything incremental; it supports `INSERT`, `MERGE`, `UPDATE`, and
-  `DELETE`, and Spark, Impala, Hive, and Doris read the result.
+- **HDFS permissions.** Trino and Spark write as `trino` and `spark`. The Ranger HDFS policy "warehouse external -
+  doris" grants `doris`, `trino`, and `spark` rwx on `/warehouse/tablespace/external/hive`, so any external
+  database works, including `default` (owned by `hive`). Without it, writes fail with `Error creating ORC file`
+  (Trino) or `Permission denied: user=spark` (Spark).
+- **Hive tables: INSERT yes, UPDATE no.** The metastore registers Trino-created tables as `EXTERNAL`, so Trino needs
+  `hive.non-managed-table-writes-enabled=true` (set in `trino/hive.properties`) to `INSERT` into them.
+  `UPDATE`/`DELETE`/`MERGE` need transactional (managed ACID) Hive tables, which Trino cannot create. Use Iceberg
+  for upserts.
 - **No saved jobs or last-value tracking.** Sqoop's `--last-value` bookkeeping becomes the `max(id)` (or
-  `max(updated_at)`) subquery above, and the job definition becomes a scheduled SQL file (next section).
-- **Large copies.** Trino reads a JDBC table in a single split. For big tables use Spark's JDBC reader with
-  `partitionColumn`/`numPartitions`, the closest match to Sqoop's parallel mappers (not tested here).
-- **Doris** can do the same through JDBC catalogs (`CREATE CATALOG pg PROPERTIES ("type"="jdbc", ...)`). None are
-  configured yet; Doris has only `hive` and `iceberg`.
+  `max(updated_at)`) subquery above, and the job definition becomes a scheduled SQL file.
+
+#### Spark JDBC (large, parallel copies)
+
+Trino reads a JDBC table in a single split. Spark's JDBC reader splits on a numeric column, like Sqoop's mappers.
+The Spark image has no JDBC drivers; `--packages` fetches them. Verified 2026-12-03 (read, write to Iceberg and
+Hive, export back to PostgreSQL):
+
+```python
+# spark-submit --conf spark.jars.ivy=/tmp/ivy --packages org.postgresql:postgresql:42.7.4 copy.py
+url = "jdbc:postgresql://postgres.warehouse.svc.cluster.local:5432/bigdata"
+props = {"user": "trino", "password": pw, "driver": "org.postgresql.Driver"}
+df = spark.read.jdbc(url, "bigdata.sample_customers", column="id", lowerBound=1, upperBound=3,
+                     numPartitions=3, properties=props)
+df.writeTo("iceberg.demo.customers").create()          # or df.write.saveAsTable("demo.customers")
+spark.table("iceberg.demo.customers").write.jdbc(url, "bigdata.customers_export", mode="overwrite",
+                                                 properties=props)
+```
+
+Spark caps partitions at `upperBound - lowerBound`, so the 3-row test ran 2 partitions.
+
+#### Doris JDBC catalogs
+
+Verified 2026-12-03; the catalogs were dropped afterwards. Doris downloads the driver from `driver_url`:
+
+```sql
+CREATE CATALOG pg PROPERTIES (
+  "type"="jdbc", "user"="trino", "password"="...",
+  "jdbc_url"="jdbc:postgresql://postgres.warehouse.svc.cluster.local:5432/bigdata",
+  "driver_url"="https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.4/postgresql-42.7.4.jar",
+  "driver_class"="org.postgresql.Driver");
+-- MySQL: jdbc:mysql://mysql.warehouse.svc.cluster.local:3306/bigdata, mysql-connector-j 8.4.0, com.mysql.cj.jdbc.Driver
+```
+
+Import into Iceberg (CTAS), incremental `INSERT ... WHERE id > max(id)`, `INSERT` into Hive, and export with
+`INSERT INTO pg.bigdata.<existing table>` all worked. `MERGE INTO` on Iceberg ran without error. CTAS into a
+**Hive** table fails with `hive catalog doesn't support column with 'NOT NULL'` when the source has a primary
+key; create the Hive table first, then `INSERT`.
 
 ### Scheduling (instead of Oozie)
 
