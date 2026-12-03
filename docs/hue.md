@@ -26,7 +26,17 @@ query history lives: [Tracking queries from Hue](hue-query-tracking.md).
 File browser, table browser, query execution, saved queries, history, link sharing, gists, and the dashboard
 page were verified through the API (below). In the browser, the `${city=Madrid}` input field appears for
 parameterized queries, and result charts (Bars on `SELECT city, count(*) c FROM demo.hue_import GROUP BY city`)
-render. The importer and building a dashboard are not verified yet.
+render. A SQL dashboard with a bar widget on `default.clickstream` (`country`) works. The importer is not
+verified yet.
+
+Dashboard caveats (Hue 4.12 on Hive 4):
+
+- The table picker lists only the `default` database (hardcoded in `notebook/dashboard_api.py`). For other
+  databases, create a view: `CREATE VIEW default.clickstream AS SELECT * FROM demo.clickstream`.
+- Facet widgets send `SELECT col, COUNT(*) ... GROUP BY col LIMIT 100`. On some tables (e.g. `demo.hue_import`,
+  `city`), Hive's CBO crashes with `ArrayIndexOutOfBoundsException: Index 2 out of bounds for length 2` in
+  `Sort.getSortExps` during `applyPostJoinOrderingTransform`. The same query with `ORDER BY` works; pick
+  another table or column.
 
 Hue's Hive editor also needs `TEMPUDFADMIN` on `[global]`; without it, queries fail with
 `user [admin] does not have [TEMPUDFADMIN] privilege on [global]`. `scripts/warehouse-ranger-bootstrap-hive.sh`
