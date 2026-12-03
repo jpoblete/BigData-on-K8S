@@ -136,12 +136,15 @@ data:
         "                vars['PASSWORD'] = _f.read().strip()\n"
         "              auth_provided = True\n"
     )
+    pop_anchor = "    options.pop('has_impersonation', None)\n"
     src = open(path).read()
     if marker in src:
         sys.exit(0)
-    if anchor not in src:
+    if anchor not in src or pop_anchor not in src:
         sys.exit("sql_alchemy.py layout changed; password_dir patch not applied")
-    open(path, "w").write(src.replace(anchor, lookup + anchor, 1))
+    src = src.replace(anchor, lookup + anchor, 1)
+    src = src.replace(pop_anchor, pop_anchor + "    options.pop('password_dir', None)\n", 1)
+    open(path, "w").write(src)
     print("Patched sql_alchemy.py with the password_dir lookup")
   hue.ini.template: |
     [desktop]
