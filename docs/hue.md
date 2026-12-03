@@ -25,7 +25,12 @@ query history lives: [Tracking queries from Hue](hue-query-tracking.md).
 
 File browser, table browser, query execution, saved queries, history, link sharing, gists, and the dashboard
 page were verified through the API (below). In the browser, the `${city=Madrid}` input field appears for
-parameterized queries. The importer, result charts, and building a dashboard are not verified yet.
+parameterized queries, and result charts (Bars on `SELECT city, count(*) c FROM demo.hue_import GROUP BY city`)
+render. The importer and building a dashboard are not verified yet.
+
+Hue's Hive editor also needs `TEMPUDFADMIN` on `[global]`; without it, queries fail with
+`user [admin] does not have [TEMPUDFADMIN] privilege on [global]`. `scripts/warehouse-ranger-bootstrap-hive.sh`
+creates an `all - global` policy for `admin`, `hive`, and `hue`.
 
 With the Ranger Hive authorizer on HiveServer2, the Ranger 2.4 plugin must tolerate Hive 4's empty action type
 on `USE <db>`, which Hue sends before each query; otherwise every Hive query from Hue fails with
