@@ -11,7 +11,7 @@
    </property>
    <property>
       <name>dfs.namenode.rpc-address.nameservice.nn1</name>
-      <value>hadoop-namenode-0.hadoop-namenode-headless.warehouse.svc.cluster.local:8020</value>
+      <value>hadoop-namenode.warehouse.svc.cluster.local:8020</value>
    </property>
    <property>
       <name>dfs.namenode.kerberos.principal.nameservice.nn1</name>

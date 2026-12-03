@@ -1,0 +1,93 @@
+# Usage Notice: This project is not meant for commercial use without permission and proper credit.
+# Author: j.martinez.poblete@gmail.com
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lab-health
+  namespace: warehouse
+  labels:
+    app: lab-health
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: lab-health
+  template:
+    metadata:
+      labels:
+        app: lab-health
+    spec:
+      serviceAccountName: lab-health
+      initContainers:
+        - name: kubectl
+          image: curlimages/curl:8.10.1
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              arch=$(uname -m); case "$arch" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
+              curl -fsSL --retry 3 -o /tools/kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${arch}/kubectl"
+              chmod 0755 /tools/kubectl
+          env:
+            - name: KUBECTL_VERSION
+              value: v1.34.3
+          volumeMounts:
+            - name: tools
+              mountPath: /tools
+      containers:
+        - name: lab-health
+          image: python:3.12-slim
+          command: ["python", "-u", "/app/health.py"]
+          env:
+            - name: PATH
+              value: /tools:/usr/local/bin:/usr/bin:/bin
+            - name: NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: REALM
+              value: WAREHOUSE.LAB
+            - name: INTERVAL_SECONDS
+              value: "300"
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: app
+              mountPath: /app
+            - name: tools
+              mountPath: /tools
+      volumes:
+        - name: app
+          configMap:
+            name: lab-health
+        - name: tools
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: lab-health
+  namespace: warehouse
+  labels:
+    app: lab-health
+spec:
+  type: NodePort
+  selector:
+    app: lab-health
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+      nodePort: 30891

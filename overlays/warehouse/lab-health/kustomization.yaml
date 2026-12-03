@@ -1,0 +1,14 @@
+# Usage Notice: This project is not meant for commercial use without permission and proper credit.
+# Author: j.martinez.poblete@gmail.com
+# Report-only health supervisor for the warehouse namespace (docs/lab-health.md).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../namespace.yaml
+  - rbac.yaml
+  - deployment.yaml
+configMapGenerator:
+  - name: lab-health
+    namespace: warehouse
+    files:
+      - health.py

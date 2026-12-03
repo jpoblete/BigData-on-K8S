@@ -22,8 +22,8 @@ CREATE CATALOG hive PROPERTIES (
   'fs.defaultFS' = 'hdfs://nameservice',
   'dfs.nameservices' = 'nameservice',
   'dfs.ha.namenodes.nameservice' = 'nn1,nn2',
-  'dfs.namenode.rpc-address.nameservice.nn1' = 'hadoop-namenode-0.hadoop-namenode-headless.warehouse.svc.cluster.local:8020',
-  'dfs.namenode.rpc-address.nameservice.nn2' = 'hadoop-namenode-0.hadoop-namenode-headless.warehouse.svc.cluster.local:8020',
+  'dfs.namenode.rpc-address.nameservice.nn1' = 'hadoop-namenode.warehouse.svc.cluster.local:8020',
+  'dfs.namenode.rpc-address.nameservice.nn2' = 'hadoop-namenode.warehouse.svc.cluster.local:8020',
   'dfs.client.failover.proxy.provider.nameservice' = 'org.apache.hadoop.hdfs.server.namenode.ha.ConfiguredFailoverProxyProvider',
   'dfs.namenode.kerberos.principal' = 'hdfs/hadoop-namenode-0.hadoop-namenode-headless.warehouse.svc.cluster.local@WAREHOUSE.LAB',
   'dfs.data.transfer.protection' = 'authentication'
@@ -48,8 +48,8 @@ CREATE CATALOG iceberg PROPERTIES (
   'fs.defaultFS' = 'hdfs://nameservice',
   'dfs.nameservices' = 'nameservice',
   'dfs.ha.namenodes.nameservice' = 'nn1,nn2',
-  'dfs.namenode.rpc-address.nameservice.nn1' = 'hadoop-namenode-0.hadoop-namenode-headless.warehouse.svc.cluster.local:8020',
-  'dfs.namenode.rpc-address.nameservice.nn2' = 'hadoop-namenode-0.hadoop-namenode-headless.warehouse.svc.cluster.local:8020',
+  'dfs.namenode.rpc-address.nameservice.nn1' = 'hadoop-namenode.warehouse.svc.cluster.local:8020',
+  'dfs.namenode.rpc-address.nameservice.nn2' = 'hadoop-namenode.warehouse.svc.cluster.local:8020',
   'dfs.client.failover.proxy.provider.nameservice' = 'org.apache.hadoop.hdfs.server.namenode.ha.ConfiguredFailoverProxyProvider',
   'dfs.namenode.kerberos.principal' = 'hdfs/hadoop-namenode-0.hadoop-namenode-headless.warehouse.svc.cluster.local@WAREHOUSE.LAB',
   'dfs.data.transfer.protection' = 'authentication'

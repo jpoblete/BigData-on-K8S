@@ -1,0 +1,52 @@
+# lab-health: health supervisor for the warehouse profile
+
+> Usage Notice: This project is not meant for commercial use without permission and proper credit.
+> Author: j.martinez.poblete@gmail.com
+
+A small Deployment (`lab-health`, `python:3.12-slim` plus `kubectl`) that checks the `warehouse` namespace every
+5 minutes and reports. It never restarts anything.
+
+- **Page:** NodePort `30891` (`http://<node-ip>:30891/`), or `kubectl port-forward svc/lab-health -n warehouse 8892:8080`.
+- **JSON:** `/api/status`. **Pod logs:** `/logs?pod=hue-0&tail=200` (optional `container=`, `since=1h`).
+  **All logs:** `/logs/bundle?since=1h` downloads a tar.gz with every container's logs.
+- **Problems** also go to the pod log: `kubectl logs deploy/lab-health -n warehouse`.
+- **Start/stop:** `./hiveCtl.sh start|stop warehouse lab-health` (also started with the full profile).
+
+## Checks
+
+| Group | What | Bad when |
+|-------|------|----------|
+| pods | Phase, readiness, waiting reasons (CrashLoopBackOff, ImagePullBackOff), restarts in the last 24 h | Not running or ready; recent restart (warn) |
+| endpoints | TCP to the KDC, ZooKeeper, NameNode, metastores, HiveServer2, Impala, Spark Thrift, Doris, Ranger, the databases, Cassandra; HTTP to Trino (`starting:false`), Hue, the Impala coordinator, and the Doris FE | Unreachable |
+| keytabs | Every principal in Secrets `kerberos-keytabs` and `doris-keytab` against its key version (kvno) in the KDC | kvno differs or principal missing: that pod's keytab is stale; run `./hiveCtl.sh resync-keytabs warehouse` and restart it |
+| hdfs | `hdfs dfsadmin` on the NameNode (as `hdfs`): safe mode, live DataNodes, missing and corrupt blocks | Safe mode or missing blocks (crit); fewer than 3 DataNodes (warn) |
+| disks | `df` on every PVC mount | 80% (warn), 90% (crit) |
+| logs | The last 5 minutes of every container's log for known failure patterns | Matches (below) |
+
+Log patterns, from problems already seen on this lab:
+
+- **kerberos:** `GSS initiate failed`, `Clock skew too great`, `Checksum failed`, `Ticket expired`, `Unable to obtain
+  password from user`, `Server not found in Kerberos database`, `No valid credentials provided`. Impala hit
+  `GSS initiate failed` after 13 days up; a restart fixed it.
+- **stale-namenode:** `Address change detected`, `Lease timeout of 0 seconds expired`. Long-running clients kept
+  dialing an old NameNode IP; the `hadoop-namenode` Service (below) prevents it.
+- **hdfs-permission:** `Permission denied: user=` (missing Ranger HDFS policy).
+- **oom**, **disk:** `OutOfMemoryError`, `No space left on device`.
+
+Add patterns in `LOG_PATTERNS` and endpoints in `TCP_CHECKS`/`HTTP_CHECKS` in `overlays/warehouse/lab-health/health.py`.
+
+## Permissions
+
+Role `lab-health`: read pods, logs, PVCs, and events; `pods/exec` (for `kadmin.local` on `krb5kdc-0`, `hdfs dfsadmin`
+on `hadoop-namenode-0`, and `df`); and `get` on the two keytab Secrets only. `pods/exec` is broad (it can run anything
+in any pod of the namespace), which is acceptable for a lab, not for production.
+
+## Stable NameNode address
+
+HDFS clients in `warehouse` (metastore, HiveServer2, LLAP, Impala, Trino, Spark, Doris) dial Service
+`hadoop-namenode` (ClusterIP, port 8020) instead of the pod name `hadoop-namenode-0.hadoop-namenode-headless`. A
+NameNode restart changes the pod IP but not the ClusterIP, so long-running JVMs keep working. Verified 2026-12-03:
+after deleting `hadoop-namenode-0` (new IP), Hive, Impala, Spark SQL, Trino, and Doris all queried without
+restarts. Clients keep the explicit principal `hdfs/hadoop-namenode-0.hadoop-namenode-headless...` (not
+`hdfs/_HOST`), so Kerberos still asks for the NameNode's real principal. The NameNode itself still binds to its pod
+name.

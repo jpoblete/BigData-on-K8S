@@ -1,0 +1,40 @@
+# Usage Notice: This project is not meant for commercial use without permission and proper credit.
+# Author: j.martinez.poblete@gmail.com
+# Read-only except pods/exec, which the keytab (krb5kdc-0 kadmin.local), HDFS (hadoop-namenode-0), and disk (df)
+# checks need. Secrets are limited to the two keytab Secrets.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: lab-health
+  namespace: warehouse
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: lab-health
+  namespace: warehouse
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "persistentvolumeclaims", "events"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create", "get"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["kerberos-keytabs", "doris-keytab"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: lab-health
+  namespace: warehouse
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: lab-health
+subjects:
+  - kind: ServiceAccount
+    name: lab-health
+    namespace: warehouse

@@ -3008,7 +3008,7 @@ function startStack(){
          if [ "${HIVECTL_WAREHOUSE_DORIS:-1}" = "1" ]; then
             components+=(doris)
          fi
-         components+=(spark hue)
+         components+=(spark hue lab-health)
          ;;
       *)
          components=(hadoop mysql hivemetastore hiveserver2)
@@ -3071,7 +3071,7 @@ function stopStack(){
          ;;
       warehouse)
          # Reverse of startStack: Hue -> Spark -> Doris -> Trino -> Impala -> HS2 -> LLAP -> HMS -> Ranger -> Oracle/Postgres/MySQL -> Cassandra -> Hadoop/ZK -> KDC
-         components=(hue spark)
+         components=(lab-health hue spark)
          if overlayActive "warehouse_doris"; then
             components+=(doris)
          fi

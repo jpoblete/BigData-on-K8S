@@ -182,7 +182,7 @@ Production path: restart both HS2 pods after config apply so **both** run **`see
 
 4. Regenerable HDFS paths (optional, saves NN/DN PVC pressure): Tez scratch **`/opt/hive/scratch_dir/hive/_tez_session_dir`**, stale **`.hiveJars`** under **`/opt/hive/install_dir/`** (see jar section).
 
-Run **one profile at a time** on a constrained host ([README hardware](../README.md#hardware-requirements)).
+Run **one profile at a time** on a constrained host ([README hardware](setup.md#hardware-requirements)).
 
 ## Smoke tests
 
@@ -245,5 +245,5 @@ Shared bootstrap: **`base/configmap.yaml`** (`staging.sh`, **`start-hive.sh`**, 
 ## Related
 
 - [README — Profiles](../README.md#profiles)
-- [README — Kind disk](../README.md#kind-disk-space-imagepullbackoff)
-- [README — Smoke tests](../README.md#smoke-tests)
+- [README — Kind disk](operations.md#kind-disk-space-imagepullbackoff)
+- [README — Smoke tests](testing.md#smoke-tests)

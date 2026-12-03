@@ -1,0 +1,21 @@
+# Usage Notice: This project is not meant for commercial use without permission and proper credit.
+# Author: j.martinez.poblete@gmail.com
+# Stable ClusterIP for NameNode RPC. HDFS clients dial this name, so a NameNode pod restart (new pod IP) doesn't
+# leave long-running JVMs retrying a stale address. Clients must keep the explicit NameNode principal
+# (hdfs/hadoop-namenode-0.hadoop-namenode-headless...), not hdfs/_HOST, or Kerberos asks for a ticket for this name.
+apiVersion: v1
+kind: Service
+metadata:
+  name: hadoop-namenode
+  namespace: warehouse
+  labels:
+    app: hadoop-namenode
+spec:
+  type: ClusterIP
+  selector:
+    app: hadoop-namenode
+  ports:
+    - name: rpc
+      port: 8020
+      targetPort: 8020
+      protocol: TCP
