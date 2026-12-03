@@ -33,10 +33,11 @@ Dashboard caveats (Hue 4.12 on Hive 4):
 
 - The table picker lists only the `default` database (hardcoded in `notebook/dashboard_api.py`). For other
   databases, create a view: `CREATE VIEW default.clickstream AS SELECT * FROM demo.clickstream`.
-- Facet widgets send `SELECT col, COUNT(*) ... GROUP BY col LIMIT 100`. On some tables (e.g. `demo.hue_import`,
-  `city`), Hive's CBO crashes with `ArrayIndexOutOfBoundsException: Index 2 out of bounds for length 2` in
-  `Sort.getSortExps` during `applyPostJoinOrderingTransform`. The same query with `ORDER BY` works; pick
-  another table or column.
+- Facet widgets send `SELECT col, COUNT(*) ... GROUP BY col LIMIT 100`. When `col` is the third or later
+  table column (e.g. `city` in `demo.hue_import`), Hive's CBO crashes with
+  `ArrayIndexOutOfBoundsException: Index 2 out of bounds for length 2` in `Sort.getSortExps` during
+  `applyPostJoinOrderingTransform` ([HIVE-30312](https://issues.apache.org/jira/browse/HIVE-30312)). The same
+  query with `ORDER BY` works; pick another column or table.
 
 Hue's Hive editor also needs `TEMPUDFADMIN` on `[global]`; without it, queries fail with
 `user [admin] does not have [TEMPUDFADMIN] privilege on [global]`. `scripts/warehouse-ranger-bootstrap-hive.sh`
