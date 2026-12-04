@@ -206,13 +206,22 @@ def check_disks(results, pods):
             for m in c.get("volumeMounts", []):
                 if m["name"] not in claims:
                     continue
-                rc, out, _ = kubectl("exec", name, "-c", c["name"], "--", "df", "-P", m["mountPath"], timeout=30)
+                # /etc/hostname is bind-mounted from the node's root disk; a PVC on the same device is a
+                # local-path folder, whose df is the whole node disk, so report its own size too.
+                rc, out, _ = kubectl("exec", name, "-c", c["name"], "--", "sh", "-c",
+                                     'df -P "$1" /etc/hostname && du -sk "$1"', "sh", m["mountPath"], timeout=60)
                 lines = out.strip().splitlines()
-                if rc or len(lines) < 2:
+                if rc or len(lines) < 4:
                     continue
-                pct = int(lines[-1].split()[4].rstrip("%"))
+                vol, node = lines[1].split(), lines[2].split()
+                pct = int(vol[4].rstrip("%"))
                 status = "crit" if pct >= DISK_CRIT else "warn" if pct >= DISK_WARN else "ok"
-                check(results, "disks", "%s %s" % (name, m["mountPath"]), status, "%d%% used" % pct)
+                if vol[0] == node[0]:
+                    used_mb = int(lines[3].split()[0]) // 1024
+                    detail = "%d MB in volume; node disk %d%% used (local-path, no size limit)" % (used_mb, pct)
+                else:
+                    detail = "%d%% used" % pct
+                check(results, "disks", "%s %s" % (name, m["mountPath"]), status, detail)
             break  # PVCs are mounted by the first container
 
 
