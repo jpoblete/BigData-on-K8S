@@ -21,7 +21,7 @@ HIVECTL_BIN_DIR="${HIVECTL_BIN_DIR:-${HIVECTL_ROOT}/.bin}"
 PATH="${HIVECTL_BIN_DIR}:${PATH}"
 HIVECTL_LOCAL_PATH_STORAGE_URL="${HIVECTL_LOCAL_PATH_STORAGE_URL:-https://raw.githubusercontent.com/rancher/local-path-provisioner/master/deploy/local-path-storage.yaml}"
 HIVECTL_KUSTOMIZE_INSTALL_URL="${HIVECTL_KUSTOMIZE_INSTALL_URL:-https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh}"
-HIVE_STORAGE_CLASS_NAME="${HIVE_STORAGE_CLASS_NAME:-hive-on-k8s-local-path}"
+HIVE_STORAGE_CLASS_NAME="${HIVE_STORAGE_CLASS_NAME:-bigdata-storage}"
 #
 # Helpers
 #
@@ -40,6 +40,7 @@ function help(){
    echo "  secure backup also writes mysql-ranger.sql when Ranger Admin has been started (policy DB)."
    echo "        hiveCtl cleanup <overlay>"
    echo "        hiveCtl disk   (delete HDFS query logs, then prune container images if /var is low)"
+   echo "        hiveCtl grow <namespace> <pvc> <size>   (grow a volume on block storage, e.g. 30Gi)"
    echo "        hiveCtl resync-keytabs <overlay>   (secure: refresh Secret kerberos-keytabs from KDC PVC)"
    echo "        hiveCtl list passwd [<overlay>]    (password aliases; with overlay, keys present in hive-credentials)"
    echo "        hiveCtl get passwd <overlay> <alias>   (print one password from hive-credentials)"
@@ -79,9 +80,11 @@ function help(){
    echo "  Retries: HIVECTL_HIVE_SYS_SCHEMA_ATTEMPTS=6  HIVECTL_HIVE_SYS_SCHEMA_RETRY_SEC=10"
    echo "Disk: before start/restore, hiveCtl checks Kind /var on all nodes (mini, llap, secure, standalone)"
    echo "  Prune when use exceeds threshold: HIVECTL_DISK_MAX_USE_PERCENT=90 (HIVECTL_DISK_CHECK=0 to skip)"
-   echo "Storage: before start/restore, hiveCtl requires StorageClass ${HIVE_STORAGE_CLASS_NAME} (rancher.io/local-path, Retain)"
-   echo "  Installs ${HIVECTL_LOCAL_PATH_STORAGE_URL} when missing (HIVECTL_STORAGE_CHECK=0 to skip)"
-   echo "  Override class name: HIVE_STORAGE_CLASS_NAME=<name>"
+   echo "Storage: every PVC uses StorageClass ${HIVE_STORAGE_CLASS_NAME} (Retain). Before start/restore hiveCtl creates it when"
+   echo "  missing: on the cluster's network block storage (EBS, GCE PD, Azure Disk, ...; expandable) if there is one,"
+   echo "  else on rancher.io/local-path (${HIVECTL_LOCAL_PATH_STORAGE_URL}; sizes not enforced)."
+   echo "  Force a backend: HIVECTL_STORAGE_BACKEND=block|local   Class name: HIVE_STORAGE_CLASS_NAME=<name>"
+   echo "  Skip the check: HIVECTL_STORAGE_CHECK=0   Grow a volume: hiveCtl grow <namespace> <pvc> <size>"
    echo "Host tools: kubectl (required); kustomize auto-installed to ${HIVECTL_BIN_DIR} when missing (HIVECTL_KUSTOMIZE_INSTALL=0 to disable)"
    echo "  Pin version: HIVECTL_KUSTOMIZE_VERSION=5.4.3   Install URL: HIVECTL_KUSTOMIZE_INSTALL_URL"
 }
@@ -1279,12 +1282,12 @@ function applyOverlayKustomize(){
    printf '%s\n' "${manifest}" | kubectl apply -f -
 }
 # Per-cluster portability (kind desktop vs EC2/Cloudera K8S). Only rewrites when the
-# variable is set, so defaults (kind + local images + hive-on-k8s-local-path) are unchanged.
+# variable is set, so defaults (kind + local images + bigdata-storage) are unchanged.
 #   HIVE_STORAGE_CLASS_NAME  -> PVC/StatefulSet storageClassName (cluster's own class)
 #   HIVE_IMAGE_REGISTRY      -> prefix for hive-on-k8s/* images (e.g. registry.example.com/hive)
 function portableManifestRewrite(){
    local manifest="$1"
-   local default_sc="hive-on-k8s-local-path"
+   local default_sc="bigdata-storage"
 
    if [ -n "${HIVE_STORAGE_CLASS_NAME:-}" ] && [ "${HIVE_STORAGE_CLASS_NAME}" != "${default_sc}" ]; then
       manifest="$(printf '%s\n' "${manifest}" | sed "s|storageClassName: ${default_sc}|storageClassName: ${HIVE_STORAGE_CLASS_NAME}|g")"
@@ -2783,21 +2786,56 @@ function requireHostDeployToolsOnce(){
    HIVECTL_HOST_TOOLS_CHECKED=1
    requireHostDeployTools
 }
-# Return 0 when the Hive StorageClass uses rancher.io/local-path with reclaimPolicy Retain.
-function hiveLocalPathStorageClassReady(){
-   local provisioner=""
-   local reclaim=""
-   local sc="${HIVE_STORAGE_CLASS_NAME}"
-
-   kubectl get storageclass "${sc}" >/dev/null 2>&1 || return 1
-   provisioner="$(kubectl get storageclass "${sc}" -o jsonpath='{.provisioner}' 2>/dev/null)"
-   reclaim="$(kubectl get storageclass "${sc}" -o jsonpath='{.reclaimPolicy}' 2>/dev/null)"
-   [ "${provisioner}" = "rancher.io/local-path" ] && [ "${reclaim}" = "Retain" ]
+# Network block-storage CSI provisioners whose volumes reattach to any node (in the same zone) and can grow.
+HIVECTL_BLOCK_PROVISIONERS="ebs.csi.aws.com pd.csi.storage.gke.io disk.csi.azure.com cinder.csi.openstack.org csi.vsphere.vmware.com driver.longhorn.io rbd.csi.ceph.com"
+# Print the provisioner and parameters (JSON) of the cluster's network block-storage class, preferring the
+# default class; nothing when the cluster has none.
+function clusterBlockStorageClass(){
+   kubectl get storageclass -o json 2>/dev/null | python3 -c 'import json, sys
+known = sys.argv[1].split()
+items = [i for i in json.load(sys.stdin)["items"] if i.get("provisioner") in known]
+items.sort(key=lambda i: i["metadata"].get("annotations", {}).get("storageclass.kubernetes.io/is-default-class") != "true")
+if items:
+    print(items[0]["provisioner"])
+    print(json.dumps(items[0].get("parameters", {})))' "${HIVECTL_BLOCK_PROVISIONERS}"
 }
-# Create the Hive StorageClass backed by the Rancher local-path provisioner (Retain).
-function applyHiveLocalPathStorageClass(){
+# Create the lab StorageClass. Every PVC in the repo uses it, so its backend is chosen here, per cluster:
+# network block storage when the cluster has it (HIVECTL_STORAGE_BACKEND=block), else the Rancher local-path
+# provisioner (local). Always Retain; block storage also allows growing volumes (hiveCtl grow).
+function applyHiveStorageClass(){
    local sc="${HIVE_STORAGE_CLASS_NAME}"
+   local backend="${HIVECTL_STORAGE_BACKEND:-auto}"
+   local block=""
+   local provisioner=""
+   local parameters=""
 
+   if [ "${backend}" != "local" ]; then
+      block="$(clusterBlockStorageClass)"
+   fi
+   if [ -n "${block}" ]; then
+      provisioner="$(printf '%s\n' "${block}" | sed -n 1p)"
+      parameters="$(printf '%s\n' "${block}" | sed -n 2p)"
+      echo "hiveCtl: creating StorageClass '${sc}' on ${provisioner} (Retain, expandable)"
+      kubectl apply -f - <<EOF
+{"apiVersion": "storage.k8s.io/v1", "kind": "StorageClass", "metadata": {"name": "${sc}"},
+ "provisioner": "${provisioner}", "parameters": ${parameters:-null},
+ "reclaimPolicy": "Retain", "allowVolumeExpansion": true, "volumeBindingMode": "WaitForFirstConsumer"}
+EOF
+      return
+   fi
+   if [ "${backend}" = "block" ]; then
+      echo "hiveCtl: HIVECTL_STORAGE_BACKEND=block but the cluster has no network block-storage class" >&2
+      return 1
+   fi
+   if ! kubectl get deployment local-path-provisioner -n local-path-storage >/dev/null 2>&1; then
+      echo "hiveCtl: installing local-path-provisioner ..."
+      kubectl apply -f "${HIVECTL_LOCAL_PATH_STORAGE_URL}" || return 1
+   fi
+   kubectl rollout status deployment/local-path-provisioner -n local-path-storage --timeout=180s >/dev/null || {
+      echo "hiveCtl: local-path-provisioner deployment did not become ready" >&2
+      return 1
+   }
+   echo "hiveCtl: creating StorageClass '${sc}' on rancher.io/local-path (Retain; sizes are not enforced)"
    kubectl apply -f - <<EOF
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
@@ -2808,11 +2846,10 @@ volumeBindingMode: WaitForFirstConsumer
 reclaimPolicy: Retain
 EOF
 }
-# Ensure local-path-provisioner is running and the Hive StorageClass is ready for PVCs.
-function ensureHiveLocalPathStorageClass(){
-   local provisioner=""
-   local reclaim=""
+# Ensure the lab StorageClass exists with reclaimPolicy Retain (any provisioner).
+function ensureHiveStorageClass(){
    local sc="${HIVE_STORAGE_CLASS_NAME}"
+   local reclaim=""
 
    case "${HIVECTL_STORAGE_CHECK:-1}" in
       0|false|no|off|disable|disabled) return 0 ;;
@@ -2822,41 +2859,43 @@ function ensureHiveLocalPathStorageClass(){
       echo "hiveCtl: kubectl cluster not reachable (cannot verify StorageClass ${sc})" >&2
       return 1
    fi
-
-   if hiveLocalPathStorageClassReady; then
-      return 0
+   if ! kubectl get storageclass "${sc}" >/dev/null 2>&1; then
+      applyHiveStorageClass || return 1
    fi
-
-   if kubectl get storageclass "${sc}" >/dev/null 2>&1; then
-      provisioner="$(kubectl get storageclass "${sc}" -o jsonpath='{.provisioner}' 2>/dev/null)"
-      reclaim="$(kubectl get storageclass "${sc}" -o jsonpath='{.reclaimPolicy}' 2>/dev/null)"
-      echo "hiveCtl: StorageClass '${sc}' exists but is provisioner='${provisioner}' reclaimPolicy='${reclaim}'" >&2
-      echo "hiveCtl: expected provisioner rancher.io/local-path and reclaimPolicy Retain (delete the class, then retry start)" >&2
+   reclaim="$(kubectl get storageclass "${sc}" -o jsonpath='{.reclaimPolicy}' 2>/dev/null)"
+   if [ "${reclaim}" != "Retain" ]; then
+      echo "hiveCtl: StorageClass '${sc}' has reclaimPolicy '${reclaim}'; the lab requires Retain (delete the class, then retry)" >&2
       return 1
    fi
-
-   echo "hiveCtl: StorageClass '${sc}' (rancher.io/local-path, Retain) not found — installing local-path-provisioner ..."
-   kubectl apply -f "${HIVECTL_LOCAL_PATH_STORAGE_URL}" || return 1
-   if kubectl get deployment local-path-provisioner -n local-path-storage >/dev/null 2>&1; then
-      kubectl rollout status deployment/local-path-provisioner -n local-path-storage --timeout=180s >/dev/null || {
-         echo "hiveCtl: local-path-provisioner deployment did not become ready" >&2
-         return 1
-      }
-   fi
-
-   applyHiveLocalPathStorageClass || return 1
-
-   if hiveLocalPathStorageClassReady; then
-      echo "hiveCtl: StorageClass '${sc}' is ready (rancher.io/local-path, Retain)"
-      return 0
-   fi
-   echo "hiveCtl: StorageClass '${sc}' still not ready after install" >&2
-   return 1
 }
-function ensureHiveLocalPathStorageClassOnce(){
+# Grow a PVC (block-storage classes with allowVolumeExpansion). local-path ignores sizes, so there it only
+# relabels the request.
+function growVolume(){
+   local namespace="$1"
+   local pvc="$2"
+   local size="$3"
+   local sc=""
+
+   if [ -z "${namespace}" ] || [ -z "${pvc}" ] || [ -z "${size}" ]; then
+      echo "Usage: hiveCtl grow <namespace> <pvc> <size>   (e.g. hiveCtl grow warehouse oracle-data-oracle-0 30Gi)" >&2
+      return 1
+   fi
+   sc="$(kubectl get pvc "${pvc}" -n "${namespace}" -o jsonpath='{.spec.storageClassName}')" || return 1
+   if [ "$(kubectl get storageclass "${sc}" -o jsonpath='{.provisioner}' 2>/dev/null)" = "rancher.io/local-path" ]; then
+      echo "hiveCtl: ${pvc} is on local-path (${sc}); sizes are not enforced there, nothing to grow" >&2
+      return 1
+   fi
+   if [ "$(kubectl get storageclass "${sc}" -o jsonpath='{.allowVolumeExpansion}' 2>/dev/null)" != "true" ]; then
+      echo "hiveCtl: StorageClass '${sc}' does not allow volume expansion" >&2
+      return 1
+   fi
+   kubectl patch pvc "${pvc}" -n "${namespace}" -p "{\"spec\":{\"resources\":{\"requests\":{\"storage\":\"${size}\"}}}}" || return 1
+   echo "hiveCtl: requested ${size} for ${namespace}/${pvc}; the filesystem grows online within a minute or two"
+}
+function ensureHiveStorageClassOnce(){
    [ "${HIVECTL_STORAGE_CHECKED:-0}" = "1" ] && return 0
    HIVECTL_STORAGE_CHECKED=1
-   ensureHiveLocalPathStorageClass
+   ensureHiveStorageClass
 }
 # Prune unused containerd images on Kind nodes when /var is nearly full (avoids ImagePullBackOff).
 function ensureClusterDiskSpace(){
@@ -2900,7 +2939,7 @@ function ensureClusterDiskSpaceOnce(){
 function ensureDeployPrerequisitesOnce(){
    requireHostDeployToolsOnce || return 1
    ensureClusterDiskSpaceOnce
-   ensureHiveLocalPathStorageClassOnce || return 1
+   ensureHiveStorageClassOnce || return 1
 }
 # Delete every synced query log on HDFS (/user/hive/logs) and the local caches that would upload them again.
 function pruneHdfsQueryLogs(){
@@ -3542,6 +3581,17 @@ function deleteNamespaceStorageAndLocalPath(){
    pvc_list="$(pvcNamesInNamespace "${namespace}")"
    pv_names="$(pvNamesForNamespace "${namespace}")"
 
+   # Retain keeps a block-storage disk (e.g. EBS) after its PV object is gone, still billed. Cleanup means
+   # discard, so switch those PVs to Delete and let the CSI driver remove the disk when the PVC goes.
+   local block_pvs=""
+   block_pvs="$(kubectl get pv -o jsonpath='{range .items[?(@.spec.csi)]}{.metadata.name} {.spec.claimRef.namespace}{"\n"}{end}' 2>/dev/null \
+      | awk -v ns="${namespace}" '$2 == ns {print $1}')"
+   while IFS= read -r pv; do
+      [ -n "${pv}" ] || continue
+      kubectl patch pv "${pv}" -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}' >/dev/null || status=1
+      pv_names="$(printf '%s\n' "${pv_names}" | grep -vx "${pv}")"
+   done <<< "${block_pvs}"
+
    if [ -n "${pvc_list// /}" ]; then
       echo "Deleting PVCs in namespace '${namespace}' ..."
       # shellcheck disable=SC2086
@@ -3879,9 +3929,9 @@ for o in json.load(open(backup_dir + "/manifests.json"))["items"]:
         prefix = "%s-%s-" % (t["metadata"]["name"], o["metadata"]["name"])
         if pvc.startswith(prefix) and pvc[len(prefix):].isdigit():
             sc = t["spec"].get("storageClassName") or "-"
-if sc == default_sc and override:
-    sc = override
-print(sc)' "$1" "$2" "$3" "hive-on-k8s-local-path" "${HIVE_STORAGE_CLASS_NAME:-}"
+if sc in (default_sc, "hive-on-k8s-local-path"):
+    sc = override or default_sc
+print(sc)' "$1" "$2" "$3" "bigdata-storage" "${HIVE_STORAGE_CLASS_NAME:-}"
 }
 # Restore a full-namespace backup: Secrets, PVC contents, then the stack, every overlay and object that was
 # running, and the recorded replica counts. Works on a live namespace, after cleanup, or on a new cluster.
@@ -5049,6 +5099,9 @@ main(){
           ;;
         disk)
           showClusterDisk
+          ;;
+        grow)
+          growVolume "${2:-}" "${3:-}" "${4:-}"
           ;;
         resync-keytabs)
           [[ -z "${2:-}" ]] && help && exit 1

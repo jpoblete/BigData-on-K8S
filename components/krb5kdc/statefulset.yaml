@@ -90,7 +90,7 @@ spec:
         labels:
           app: krb5kdc
       spec:
-        storageClassName: hive-on-k8s-local-path
+        storageClassName: bigdata-storage
         accessModes:
           - ReadWriteOnce
         resources:

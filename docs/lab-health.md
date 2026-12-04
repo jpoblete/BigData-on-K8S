@@ -21,7 +21,7 @@ A small Deployment (`lab-health`, `python:3.12-slim` plus `kubectl`) that checks
 | endpoints | TCP to the KDC, ZooKeeper, NameNode, metastores, HiveServer2, Impala, Spark Thrift, Doris, Ranger, the databases, Cassandra; HTTP to Trino (`starting:false`), Hue, the Impala coordinator, and the Doris FE | Unreachable |
 | keytabs | Every principal in Secrets `kerberos-keytabs` and `doris-keytab` against its key version (kvno) in the KDC | kvno differs or principal missing: that pod's keytab is stale; run `./hiveCtl.sh resync-keytabs warehouse` and restart it |
 | hdfs | `hdfs dfsadmin` on the NameNode (as `hdfs`): safe mode, live DataNodes, missing and corrupt blocks | Safe mode or missing blocks (crit); fewer than 3 DataNodes (warn) |
-| disks | `df` on every PVC mount | 80% (warn), 90% (crit) |
+| disks | `df` on every PVC mount; for local-path volumes (same device as the node's root disk) the folder's own size (`du`) plus the node disk's use | 80% (warn), 90% (crit) of the volume, or of the node disk for local-path |
 | logs | The last 5 minutes of every container's log for known failure patterns | Matches (below) |
 
 Log patterns, from problems already seen on this lab:

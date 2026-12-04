@@ -53,6 +53,8 @@ HDFS, so every engine sees the same tables, and each has an editor in Hue. Spark
 - **Ranger HDFS plugin** on the `warehouse` NameNode lets Doris, Trino, and Spark write any external database. [Ranger](docs/secure-ranger.md#phase-3--hdfs-plugin)
 - **Replacing Sqoop and Oozie:** database ↔ lake copies with Trino, Spark JDBC, or Doris JDBC catalogs, all verified. [Details](docs/warehouse-profile.md#replacing-sqoop-and-oozie)
 - **Hue features beyond the editors:** what works in this Hue 4.12 build, what doesn't, and why. [Hue guide](docs/hue.md)
+- **One storage class, `bigdata-storage` (Retain), for every PVC:** network block storage (EBS, ...) when the cluster has it, with small starting sizes and `hiveCtl grow`; local-path otherwise. [Storage class](docs/operations.md#storage-class)
+- **Supervisor pod (`lab-health`)** checks pods, keytabs, HDFS, disks, and logs on one page. [Lab health](docs/lab-health.md) · Oracle keeps a day of RMAN backups. [Oracle backups](docs/trino-database-catalogs.md#oracle-archive-logs-and-backups)
 
 Full notes per engine: [What's New (November 2026)](docs/whats-new-2026-11.md).
 
@@ -111,6 +113,7 @@ Kubernetes **namespace = profile name** (`standalone`, `mini`, `llap`, `secure`,
 | Status | `./hiveCtl.sh status` · `kubectl get pods,pvc,svc -n <profile>` |
 | Backup / restore / cleanup | `./hiveCtl.sh backup|restore|cleanup <profile> [backup-dir]` |
 | Kind **`/var`** disk | `./hiveCtl.sh disk` ([Kind disk space](docs/operations.md#kind-disk-space-imagepullbackoff)) |
+| Grow a volume | `./hiveCtl.sh grow <profile> <pvc> <size>` (block storage only; [Storage class](docs/operations.md#storage-class)) |
 | **`secure`** keytabs | `./hiveCtl.sh resync-keytabs secure` (after KDC host list changes) |
 | **`warehouse`** keytabs | `./hiveCtl.sh resync-keytabs warehouse` (refreshes the Secret; then restart the Kerberos pods in `warehouse` yourself — only `secure` restarts automatically) |
 

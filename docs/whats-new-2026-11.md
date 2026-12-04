@@ -62,3 +62,18 @@ Details: [warehouse profile, Impala section](warehouse-profile.md#impala) · [op
 - **Start:** `./hiveCtl.sh start <profile> spark` adds the Spark principals to a running KDC and creates the HDFS directories.
 
 Details: [Spark and Iceberg runbook](spark-iceberg.md). Where each engine's query history lives: [Tracking queries from Hue](hue-query-tracking.md).
+
+## Storage, supervisor, and Oracle backups (December 2026)
+
+- **One storage class for every PVC:** `bigdata-storage`, always `Retain`. `hiveCtl.sh` creates it on the
+  cluster's network block storage (EBS, GCE PD, Azure Disk, ...) when there is one, so volumes follow their pods
+  to any node, start small (most 5Gi), and grow in place with `./hiveCtl.sh grow <profile> <pvc> <size>`.
+  Without block storage (Docker Desktop, kind) it uses local-path, where sizes aren't enforced.
+  `cleanup` removes the block-storage disks it discards. [Storage class](operations.md#storage-class)
+- **Supervisor pod `lab-health`** (`warehouse`): pods, endpoints, keytab versions against the KDC, HDFS, disks,
+  and log patterns every 5 minutes, on one page at NodePort `30891`, with log retrieval and bundles.
+  Local-path volumes report their own size, not the node disk's. [Lab health](lab-health.md)
+- **Oracle:** archived redo used to fill its volume (~0.6 GB/day while idle). It now keeps a compressed daily
+  RMAN backup and one day of archived logs. [Oracle backups](trino-database-catalogs.md#oracle-archive-logs-and-backups)
+- **Stable NameNode address:** HDFS clients use the ClusterIP Service `hadoop-namenode`, so a NameNode pod
+  restart with a new IP no longer breaks Spark, Trino, Impala, or Doris.

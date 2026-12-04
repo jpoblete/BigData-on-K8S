@@ -8,9 +8,9 @@ metadata:
   labels:
     app: hadoop-namenode
 spec:
-  storageClassName: hive-on-k8s-local-path
+  storageClassName: bigdata-storage
   accessModes:
     - ReadWriteOnce
   resources:
     requests:
-      storage: 10Gi
+      storage: 5Gi

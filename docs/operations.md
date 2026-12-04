@@ -42,7 +42,45 @@ On **`secure`**, a full **`/var`** often shows up as failed Tez **`hdfs://…/.h
 
 PVCs hold the persistent data. Deleting PVCs can cause data loss.
 
-All profile PVCs use StorageClass **`hive-on-k8s-local-path`** (`rancher.io/local-path`, **`reclaimPolicy: Retain`**). Before **`start`** / **`restore`**, **`hiveCtl.sh`** installs the Rancher local-path provisioner when needed and creates that class (override with **`HIVE_STORAGE_CLASS_NAME`**).
+### Storage class
+
+Every PVC in the repo uses one StorageClass, **`bigdata-storage`**, always with **`reclaimPolicy: Retain`**:
+deleting a PVC keeps its volume and data. Before **`start`** / **`restore`**, **`hiveCtl.sh`** creates the class
+when it's missing and picks its backend for the cluster:
+
+| Cluster has | `bigdata-storage` is | Sizes | Pod placement |
+|---|---|---|---|
+| A network block-storage CSI driver (AWS EBS, GCE PD, Azure Disk, OpenStack Cinder, vSphere, Longhorn, Ceph RBD) | that driver, with the parameters of the cluster's class for it (default class first), `allowVolumeExpansion: true` | Enforced; start small and grow | Any node in the volume's zone; the volume reattaches when the pod moves |
+| Nothing of the above (Docker Desktop, kind, bare nodes) | Rancher **`rancher.io/local-path`** (installed from `HIVECTL_LOCAL_PATH_STORAGE_URL` when missing) | Not enforced: a volume is a folder on the node's disk | Bound to the node holding the folder |
+
+| Variable | Effect |
+|---|---|
+| `HIVECTL_STORAGE_BACKEND=block` / `local` | Force a backend (`block` fails if the cluster has none). Default `auto`. |
+| `HIVE_STORAGE_CLASS_NAME=<name>` | Use another class name; manifests are rewritten at apply time. It must have `Retain`. |
+| `HIVECTL_STORAGE_CHECK=0` | Skip the check and creation. |
+
+A class's backend and reclaim policy can't be changed after creation. To switch backends, delete `bigdata-storage`
+(existing PVs keep working) and let `hiveCtl.sh` create it again; existing PVCs stay on their old volumes until
+their data is migrated.
+
+Starting sizes are small (most volumes 5Gi, Oracle 15Gi, the KDC and standalone volumes 1Gi). On block storage,
+grow a volume in place with no restart:
+
+```bash
+./hiveCtl.sh grow <namespace> <pvc> <size>     # e.g. ./hiveCtl.sh grow warehouse oracle-data-oracle-0 30Gi
+```
+
+Volumes can't shrink. On local-path, `grow` refuses because sizes aren't enforced there. The
+[supervisor](lab-health.md) warns at 80% use; for local-path volumes it reports the folder's own size and the
+node disk's use.
+
+`cleanup` discards data on purpose: before deleting the PVCs it switches the namespace's block-storage PVs to
+`Delete`, so the CSI driver removes the disks instead of leaving billed, orphaned volumes behind.
+
+Clusters set up before December 2026 used `hive-on-k8s-local-path` (and the cluster default class for Oracle,
+Postgres, and Cassandra). `restore` maps that recorded class to `bigdata-storage`. Re-applying a StatefulSet
+whose existing PVCs use another class is rejected by Kubernetes (`volumeClaimTemplates` is immutable); migrate
+the data or re-create the StatefulSet object with `kubectl delete sts <name> --cascade=orphan` first.
 
 `hiveCtl.sh` creates namespace-local Kubernetes Secrets at startup instead of storing passwords in Git. Backups include a portable copy of those generated credentials:
 

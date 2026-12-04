@@ -89,7 +89,7 @@ secure only:
   host RAM:        36 GB+
   Kubernetes RAM:  26-30 GB+
   CPUs:            8+
-  disk:            50 GB+ host Docker VM (see below; PVCs alone are ~51 Gi on secure)
+  disk:            50 GB+ host Docker VM (see below; PVCs request ~26 Gi on secure)
   worker nodes:    3+ for DataNodes; 2+ labeled llap (same as llap profile) for LLAP daemons
 
 warehouse only (measured on the live cluster, Nov 2026; use a real cluster):
@@ -99,7 +99,9 @@ warehouse only (measured on the live cluster, Nov 2026; use a real cluster):
   idle usage:      ~0.5 CPU, ~20.6 GiB RAM, before any query
   Kubernetes RAM:  48 GiB+ for meaningful testing (64 GiB+ comfortable)
   CPUs:            12+
-  disk:            ~116 GiB of PVCs requested (Oracle 20, Cassandra 4x10, HDFS 4x10, MySQL 10, Postgres 5, KDC 1)
+  disk:            ~86 GiB of PVCs requested (Oracle 15, Cassandra 4x5, HDFS 4x5, Doris 4x5, MySQL 5,
+                   Postgres 5, KDC 1); actual use is a few GiB. Block storage grows on demand
+                   (./hiveCtl.sh grow); on local-path the sizes are not enforced (docs/operations.md#storage-class)
   worker nodes:    5+ (3 DataNodes, 3 Cassandra, 2 labeled llap); amd64 recommended
 ```
 

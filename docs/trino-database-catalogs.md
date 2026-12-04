@@ -73,6 +73,30 @@ kubectl -n warehouse create secret docker-registry oracle-registry \
 
 The account must have accepted the Database Free license. Do not commit the token.
 
+## Oracle archive logs and backups
+
+The image creates the database in ARCHIVELOG mode and never purges archived redo. Even idle, Oracle's own
+background jobs fill a 200 MB redo log 3–6 times a day (~0.6 GB/day), which filled the original 20 GB volume to
+81% in 17 days. Archived logs alone can't restore anything without a base backup, so the lab keeps one day of
+point-in-time recovery instead:
+
+- `components/oracle/startup/01-archivelog.sh` runs on every database start (mounted from ConfigMap
+  `oracle-startup` at `/opt/oracle/scripts/startup`). It turns ARCHIVELOG on if needed, configures RMAN
+  (1-day recovery window, compressed backup sets, control-file autobackup, all under
+  `/opt/oracle/oradata/backup`), and starts `oracle-backup-loop` in the background.
+- `oracle-backup-loop` (no `.sh` suffix, so the image's script runner skips it) runs hourly: it forgets
+  archived logs removed outside RMAN, takes a compressed full backup when the newest is older than 23 hours,
+  then deletes obsolete backups and archived logs older than a day. Log: `/opt/oracle/oradata/backup/backup.log`.
+
+A full backup is ~0.7 GB; steady state is ~1.5 GB of backups plus a day of archived logs. Check it:
+
+```bash
+kubectl -n warehouse exec oracle-0 -- bash -c 'ls -lh /opt/oracle/oradata/backup; tail -20 /opt/oracle/oradata/backup/backup.log'
+```
+
+Restoring (for example to a time an hour ago) is a manual RMAN session in the pod: `STARTUP MOUNT`,
+`RESTORE DATABASE UNTIL TIME ...`, `RECOVER DATABASE UNTIL TIME ...`, `ALTER DATABASE OPEN RESETLOGS`.
+
 ## Verifying
 
 ```bash

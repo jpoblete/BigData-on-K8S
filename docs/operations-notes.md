@@ -11,7 +11,7 @@ Notes from the November 2026 work on full-namespace backup/restore and the first
 |---|---|
 | Access | `ssh jpoblete@34.234.33.208` (bastion with `kubectl` access) |
 | Nodes | 1 control-plane + 5 workers (label `node-role.kubernetes.io/llap`), Kubernetes v1.34, AWS `us-east-1a` |
-| StorageClasses | `block-storage` (EBS, default), `hive-on-k8s-local-path` (local-path, `Retain`) |
+| StorageClasses | `block-storage` (EBS, default, `Delete`), `hive-on-k8s-local-path` (local-path, `Retain`); the repo now uses `bigdata-storage` ([Storage class](operations.md#storage-class)) |
 | Checkout | `~/BigData-on-K8S`, remote `https://github.com/jpoblete/BigData-on-K8S.git` |
 
 Rule: **the live cluster's checkout always matches `origin/main`.** Make changes in the repo, push, then `git pull --ff-only` on the bastion. Do not edit files on the bastion.
