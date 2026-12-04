@@ -2,13 +2,6 @@
 
 > `hiveCtl.sh` manages the full lab stack (Hive, HDFS, Ranger, Kerberos, Cassandra, Trino, Impala, Hue), not only Hive.
 
-> [!WARNING]
-> **Only cluster admins should run `hiveCtl.sh` or have `kubectl` access to the profile namespaces.** It reads and
-> prints every lab password (`get passwd`), creates Kerberos principals and keytabs, and manages Secrets such as
-> `hive-credentials` and `hue-doris-passwords` (every Doris user's password). Anyone who can run it, read those
-> Secrets, or `kubectl exec` into the pods is effectively an admin of every service. Give end users Hue, JDBC, or
-> client access only. See [Operations: admin-only access](docs/operations.md#admin-only-access).
-
 ![Hue's Trino editor on the warehouse profile running MATCH_RECOGNIZE over a Cassandra table](docs/images/hue-trino-cassandra-match-recognize.png)
 
 *Hue's Trino editor on the `warehouse` profile: `MATCH_RECOGNIZE` over the Cassandra table `cassandra.demo.sensor_readings` finds a sensor's overheating episode ([sample](samples/trino/cassandra-sensor-showcase.sql)).*
@@ -101,6 +94,13 @@ Kubernetes **namespace = profile name**. Run one profile at a time on a local la
 | LLAP | [benchmark](docs/benchmark-llap-acid-2026-11.md) · [compaction cleaner anomalies](docs/llap-compaction-cleaner-anomalies.md) |
 
 ## hiveCtl quick reference
+
+> [!WARNING]
+> **Only cluster admins should run `hiveCtl.sh` or have `kubectl` access to the profile namespaces.** It reads and
+> prints every lab password (`get passwd`), creates Kerberos principals and keytabs, and manages Secrets such as
+> `hive-credentials` and `hue-doris-passwords` (every Doris user's password). Anyone who can run it, read those
+> Secrets, or `kubectl exec` into the pods is effectively an admin of every service. Give end users Hue, JDBC, or
+> client access only. See [Operations: admin-only access](docs/operations.md#admin-only-access).
 
 Kubernetes **namespace = profile name** (`standalone`, `mini`, `llap`, `secure`, `warehouse`). Run **one profile at a time** on a local lab ([Hardware](docs/setup.md#hardware-requirements)).
 
