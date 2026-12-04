@@ -1,0 +1,24 @@
+#!/bin/bash
+# Started by 01-archivelog.sh. Hourly: if the newest full backup is older than 23 hours, take one; always
+# delete obsolete backups (outside the 1-day recovery window) and archived redo older than a day.
+dir=/opt/oracle/oradata/backup
+log=${dir}/backup.log
+while true; do
+  # Forget archived logs removed outside RMAN; BACKUP ... PLUS ARCHIVELOG fails on missing ones.
+  rman target / >>"${log}" 2>&1 <<'RMAN'
+CROSSCHECK ARCHIVELOG ALL;
+DELETE NOPROMPT EXPIRED ARCHIVELOG ALL;
+RMAN
+  if [ -z "$(find "${dir}" -name 'full_*' -mmin -1380 2>/dev/null | head -1)" ]; then
+    echo "=== $(date -u +%FT%TZ) full backup" >>"${log}"
+    rman target / >>"${log}" 2>&1 <<RMAN
+BACKUP DATABASE FORMAT '${dir}/full_%d_%T_%U' PLUS ARCHIVELOG;
+RMAN
+  fi
+  rman target / >>"${log}" 2>&1 <<'RMAN'
+DELETE NOPROMPT OBSOLETE;
+DELETE NOPROMPT ARCHIVELOG ALL COMPLETED BEFORE 'SYSDATE-1';
+RMAN
+  tail -n 5000 "${log}" >"${log}.tmp" && mv "${log}.tmp" "${log}"
+  sleep 3600
+done

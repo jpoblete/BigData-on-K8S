@@ -8,6 +8,7 @@ resources:
 configMapGenerator:
   - name: oracle-startup
     files:
-      - startup/01-noarchivelog.sh
+      - startup/01-archivelog.sh
+      - startup/oracle-backup-loop
 generatorOptions:
   disableNameSuffixHash: true
