@@ -73,7 +73,8 @@ spec:
   - metadata:
       name: oracle-data
     spec:
+      storageClassName: hive-on-k8s-local-path
       accessModes: ["ReadWriteOnce"]
       resources:
         requests:
-          storage: 50Gi
+          storage: 5Gi

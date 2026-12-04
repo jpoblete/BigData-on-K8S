@@ -114,7 +114,8 @@ spec:
     - metadata:
         name: data
       spec:
+        storageClassName: hive-on-k8s-local-path
         accessModes: ["ReadWriteOnce"]
         resources:
           requests:
-            storage: 10Gi
+            storage: 5Gi

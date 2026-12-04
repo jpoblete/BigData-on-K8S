@@ -63,6 +63,7 @@ spec:
   - metadata:
       name: postgres-data
     spec:
+      storageClassName: hive-on-k8s-local-path
       accessModes: ["ReadWriteOnce"]
       resources:
         requests:
