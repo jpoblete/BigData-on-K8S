@@ -19,3 +19,10 @@ patches:
     target:
       kind: Service
       name: oracle
+  - patch: |-
+      - op: add
+        path: /metadata/namespace
+        value: warehouse
+    target:
+      kind: ConfigMap
+      name: oracle-startup

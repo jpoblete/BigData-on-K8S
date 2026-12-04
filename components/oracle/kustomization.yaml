@@ -5,3 +5,9 @@ kind: Kustomization
 resources:
   - statefulset.yaml
   - service.yaml
+configMapGenerator:
+  - name: oracle-startup
+    files:
+      - startup/01-noarchivelog.sh
+generatorOptions:
+  disableNameSuffixHash: true
