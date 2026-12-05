@@ -194,7 +194,17 @@ Engine and catalogs:
   `driver_url` to the file name.
 - **No Cassandra catalog.** Doris has no Cassandra connector, and its JDBC catalog accepts only a fixed list of
   databases, chosen from the JDBC URL prefix. A Cassandra JDBC driver (`jdbc:cassandra://...`) fails with
-  `Unsupported jdbc database type`. Query Cassandra from Trino.
+  `Unsupported jdbc database type`. Query Cassandra from Trino, or copy the tables into Iceberg (for example
+  `CREATE TABLE iceberg.<db>.<t> AS SELECT * FROM cassandra.<ks>.<t>` in Trino) and read them through `iceberg`.
+- **Cassandra through the Trino connector catalog (tested, not deployed).** Doris 4.1.5 bundles Trino 435 and can
+  load Trino plugins (`'type' = 'trino-connector'`). With `trino-cassandra-435` unpacked in `connectors/` on the FE
+  and every BE, and the `trino-cassandra-tls` keystores on each pod, a catalog against `cassandra-trino-headless`
+  with the `cassandra-trino-role` user listed keyspaces and queried `demo.sensor_readings` (23,040 rows). Caveats:
+  - Columns of type `uuid` fail (`Cannot transform unknown type: uuid`), so `demo.dummy_10_10_10` cannot be read.
+  - Properties follow Trino 435, not the Trino the lab runs: there is no `cassandra.security`; set
+    `trino.cassandra.username` and `trino.cassandra.password` directly.
+  - Deploying it needs the plugin and keystores baked into the Doris images or mounted on every FE and BE.
+
 - **Iceberg goes through the metastore, not the REST catalog.** The Iceberg REST catalog (`:9001`) cannot read
   Kerberized HDFS from Doris 4.1.5. The metastore route reads and writes the same tables Spark, Trino, and Impala
   use, so nothing is lost, but REST-only features (vended credentials, REST commit semantics) are not used.
