@@ -11,7 +11,9 @@
 What `hiveCtl.sh` (or plain `kubectl`) gives you:
 
 - **Every password.** `./hiveCtl.sh get passwd <profile> <alias>` prints any lab password. Secret
-  `hive-credentials` holds all of them; `hue-doris-passwords` holds every Doris user's password.
+  `hive-credentials` holds all of them; `hue-doris-passwords` holds every Doris user's password. The first
+  successful `./hiveCtl.sh start` in a namespace also prints the whole list once (alias, key, value) so you can
+  save it. The Secret annotation `hivectl/passwords-shown` stops repeats until cleanup deletes the namespace.
 - **Kerberos admin.** It runs `kadmin.local` in `krb5kdc-0`, so it can create principals and export keytabs,
   including service keytabs (`hdfs`, `hive`, `doris`, ...) that act as superusers of those services.
 - **Pod access.** `kubectl exec` into Hue, the NameNode, or the KDC bypasses Hue logins, Ranger, and Doris grants.

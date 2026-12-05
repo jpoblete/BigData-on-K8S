@@ -4321,6 +4321,35 @@ EOF
       printf "%-16s %-28s %s\n" "${alias}" "${key}" "${present}"
    done
 }
+# After the first successful start in a namespace, print every password once for the admin to save.
+# The annotation on hive-credentials marks them shown; cleanup deletes the namespace, so a redeploy prints again.
+function showPasswordsOnce(){
+   local overlay="$1"
+   local shown=""
+   local alias=""
+   local key=""
+   local value=""
+
+   passwdAliasesForOverlay "${overlay}" >/dev/null 2>&1 || return 0
+   kubectl get secret hive-credentials -n "${overlay}" >/dev/null 2>&1 || return 0
+   shown="$(kubectl get secret hive-credentials -n "${overlay}" \
+      -o jsonpath='{.metadata.annotations.hivectl/passwords-shown}' 2>/dev/null)"
+   [ -n "${shown}" ] && return 0
+
+   echo ""
+   echo "=== Passwords for namespace ${overlay} (shown once; save them now) ==="
+   printf "%-16s %-28s %s\n" "ALIAS" "SECRET_KEY" "VALUE"
+   for alias in $(passwdAliasesForOverlay "${overlay}"); do
+      key="$(passwdSecretKeyForAlias "${alias}")" || continue
+      value="$(kubectl get secret hive-credentials -n "${overlay}" -o "jsonpath={.data.${key}}" 2>/dev/null | base64 -d 2>/dev/null)"
+      [ -n "${value}" ] || continue
+      printf "%-16s %-28s %s\n" "${alias}" "${key}" "${value}"
+   done
+   echo "Later: ./hiveCtl.sh get passwd ${overlay} <alias>"
+   echo ""
+   kubectl annotate secret hive-credentials -n "${overlay}" --overwrite \
+      "hivectl/passwords-shown=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >/dev/null 2>&1 || true
+}
 function getPasswd(){
    local overlay=""
    local alias=""
@@ -5107,10 +5136,11 @@ main(){
         start)
           [[ -z "${2:-}" ]] && help && exit 1
           if [ -z "${3:-}" ]; then
-             startStack "$2"
+             startStack "$2" || exit 1
           else
-             startOverlay "$2_$3"
+             startOverlay "$2_$3" || exit 1
           fi
+          showPasswordsOnce "$2"
           ;;
         stop)
           [[ -z "${2:-}" ]] && help && exit 1
