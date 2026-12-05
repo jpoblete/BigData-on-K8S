@@ -1,0 +1,38 @@
+# Usage Notice: This project is not meant for commercial use without permission and proper credit.
+# Author: j.martinez.poblete@gmail.com
+# Report-only health supervisor for the secure namespace (docs/lab-health.md). Same code as warehouse; health.py
+# skips what secure does not run (Trino, Doris, Cassandra, PostgreSQL, Oracle).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: secure
+resources:
+  - ../namespace.yaml
+  - ../../warehouse/lab-health/rbac.yaml
+  - ../../warehouse/lab-health/deployment.yaml
+patches:
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: lab-health
+        namespace: warehouse
+      spec:
+        template:
+          spec:
+            containers:
+              - name: lab-health
+                env:
+                  - name: REALM
+                    value: SECURE.LAB
+  - patch: |-
+      - op: replace
+        path: /spec/ports/0/nodePort
+        value: 30892
+    target:
+      kind: Service
+      name: lab-health
+configMapGenerator:
+  - name: lab-health
+    files:
+      - health.py=../../warehouse/lab-health/health.py
+#EOF

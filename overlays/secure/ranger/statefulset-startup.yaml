@@ -48,6 +48,10 @@ spec:
               for admin_site in "${conf_dir}/ranger-admin-site.xml" "${conf_dir}/ranger-admin-default-site.xml"; do
                 if [ -f "${admin_site}" ]; then
                   sed -i "/ranger.supportedcomponents/{n;s|<value[^>]*>.*</value>|<value>${supported}</value>|;s|<value />|<value>${supported}</value>|;}" "${admin_site}"
+                  if [ -f /etc/ranger/keytab/spnego.keytab ]; then
+                    sed -i "/<name>ranger.spnego.kerberos.principal</{n;s|<value[^>]*>.*</value>|<value>*</value>|;s|<value />|<value>*</value>|;}" "${admin_site}"
+                    sed -i "/<name>ranger.spnego.kerberos.keytab</{n;s|<value[^>]*>.*</value>|<value>/etc/ranger/keytab/spnego.keytab</value>|;s|<value />|<value>/etc/ranger/keytab/spnego.keytab</value>|;}" "${admin_site}"
+                  fi
                 fi
               done
               cd "${RANGER_HOME}/admin"

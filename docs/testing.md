@@ -100,7 +100,7 @@ Secure backup / restore smoke (destructive **`cleanup`** prompts for confirmatio
 ./hiveCtl.sh backup secure
 ./hiveCtl.sh cleanup secure    # offers backup; type profile name to confirm
 ./hiveCtl.sh restore secure ./backups/secure-YYYYMMDD-HHMMSS
-# Optional Ranger (same as start): HIVECTL_SECURE_RANGER=1 HIVECTL_SECURE_RANGER_HS2=1 ./hiveCtl.sh restore secure ./backups/secure-YYYYMMDD-HHMMSS
+# Without Ranger (same as start): HIVECTL_SECURE_RANGER=0 ./hiveCtl.sh restore secure ./backups/secure-YYYYMMDD-HHMMSS
 ```
 
 On **Apple Silicon / aarch64** Kind, the first LLAP GROUP BY after HS2 restart may fail with shuffle **`IO_ERROR`** and succeed on **retry** when Tez co-locates tasks on one daemon — see [docs/secure-profile.md — LLAP cross-node shuffle](secure-profile.md#llap-cross-node-shuffle-kind-on-apple-silicon).

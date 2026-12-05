@@ -11,6 +11,7 @@
       <name>ranger.plugin.hive.policy.source.impl</name>
       <value>org.apache.ranger.admin.client.RangerAdminRESTClient</value>
    </property>
+   <!-- Kerberized HS2 downloads over SPNEGO as hive (policy.download.auth.users=hive on secure_hive). -->
    <property>
       <name>ranger.plugin.hive.policy.rest.url</name>
       <value>http://ranger.secure.svc.cluster.local:6080</value>
@@ -18,15 +19,6 @@
    <property>
       <name>ranger.plugin.hive.policy.rest.ssl.config.file</name>
       <value>/opt/hive/conf/ranger-hive-policymgr-ssl.xml</value>
-   </property>
-   <!-- Lab: Ranger Admin uses local login (not SPNEGO); HS2 cluster is Kerberos. -->
-   <property>
-      <name>ranger.plugin.hive.policy.rest.client.username</name>
-      <value>admin</value>
-   </property>
-   <property>
-      <name>ranger.plugin.hive.policy.rest.client.password</name>
-      <value>__RANGER_ADMIN_PASSWORD__</value>
    </property>
    <property>
       <name>ranger.plugin.hive.policy.pollIntervalMs</name>

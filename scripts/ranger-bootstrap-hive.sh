@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Usage Notice: This project is not meant for commercial use without permission and proper credit.
 # Author: j.martinez.poblete@gmail.com
-# Idempotent: Ranger Hive service warehouse_hive (HS2's RangerHiveAuthorizer target) and the lab policies.
-# Users not named in a policy are denied in HiveServer2 (Trino, Impala, Spark, and Doris don't go through it).
+# Idempotent: Ranger Hive service <namespace>_hive (HS2's RangerHiveAuthorizer target) and the lab policies, for
+# secure and warehouse. Users not named in a policy are denied in HiveServer2 (Trino, Impala, Spark, and Doris don't
+# go through it).
 set -euo pipefail
-NS="${1:-warehouse}"
+NS="${1:?usage: $0 <namespace>}"
 
 kubectl exec -i -n "${NS}" ranger-0 -c ranger -- env NS="${NS}" python3 - <<'PY'
 import json, urllib.request, urllib.error, base64, os, sys

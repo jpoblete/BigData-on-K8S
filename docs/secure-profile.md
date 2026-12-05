@@ -37,7 +37,7 @@ schematool -initSchema -dbType hive -metaDbType mysql \
 
 Later `start` / `restart` skips the step when MySQL `hive.DBS` already contains `sys`. A `schematool` result that the schema is already initialized does not fail the stack. JDBC is retried for a short window after Ready so ZooKeeper registration can finish. Skip entirely with **`HIVECTL_HIVE_SYS_SCHEMA=0`**. The same init runs for **standalone** (`derby`), **mini**, and **llap** (`mysql`) with each profile's own `BEELINE_URL`.
 
-**Optional:** [Apache Ranger](secure-ranger.md) Phase 1 (Admin UI) — `./hiveCtl.sh start secure ranger` or **`HIVECTL_SECURE_RANGER=1`**. Hive/HDFS plugins not wired yet. For Ranger authorization, **`hive.server2.enable.doAs=false`** and **`hive.metastore.execute.setugi=false`** (already set in the secure overlay; see [secure-ranger.md](secure-ranger.md)).
+**Ranger:** [Apache Ranger](secure-ranger.md) Admin (NodePort 30681) and the Ranger Hive authorizer on HiveServer2 are part of `./hiveCtl.sh start secure` (`HIVECTL_SECURE_RANGER=0` leaves Ranger out; `HIVECTL_SECURE_RANGER_HS2=0` keeps plain HiveServer2). Users outside the lab policies (`admin`, `hive`, `hue`) are denied in HiveServer2 until a Ranger policy names them. **Health page:** [lab-health](lab-health.md) on NodePort 30892. For Ranger authorization, **`hive.server2.enable.doAs=false`** and **`hive.metastore.execute.setugi=false`** (already set in the secure overlay; see [secure-ranger.md](secure-ranger.md)).
 
 ## Kerberos ZooKeeper
 

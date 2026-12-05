@@ -1,7 +1,7 @@
 # Usage Notice: This project is not meant for commercial use without permission and proper credit.
 # Author: j.martinez.poblete@gmail.com
-# Ranger Admin. Opt-in: HIVECTL_SECURE_RANGER=1 ./hiveCtl.sh start secure
-# NodePort 30680 is inside the gateway HAProxy range (30000-32767).
+# Ranger Admin. Part of ./hiveCtl.sh start secure; HIVECTL_SECURE_RANGER=0 leaves it out.
+# NodePort 30681 (warehouse uses 30680) is inside the gateway HAProxy range (30000-32767).
 # Browser login URL: HIVECTL_RANGER_EXTERNAL_URL (default http://127.0.0.1:6080 for kubectl port-forward).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -14,6 +14,22 @@ patches:
   - path: statefulset-hadoop-conf.yaml
   - path: statefulset-startup.yaml
   - path: statefulset-log-volume.yaml
+  - path: ../../warehouse/ranger/statefulset-kerberos.yaml
+  - patch: |-
+      - op: replace
+        path: /data/hadoop-core-site.xml
+        value: |
+          <?xml version="1.0" encoding="UTF-8"?>
+          <?xml-stylesheet type="text/xsl" href="configuration.xsl"?>
+          <configuration>
+            <property>
+              <name>hadoop.security.authentication</name>
+              <value>kerberos</value>
+            </property>
+          </configuration>
+    target:
+      kind: ConfigMap
+      name: ranger
   - patch: |-
       - op: replace
         path: /metadata/namespace
@@ -30,7 +46,7 @@ patches:
         value: NodePort
       - op: add
         path: /spec/ports/0/nodePort
-        value: 30680
+        value: 30681
     target:
       kind: Service
       name: ranger

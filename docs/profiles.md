@@ -57,7 +57,7 @@ standalone  →  mini  →  llap  →  secure  →  warehouse
 
 | | |
 |--|--|
-| **Adds (on top of `llap`-shaped Hive)** | MIT KDC; **HDFS with three DataNodes** (`hadoop-datanode-0/1/2`, one pod per worker, **`dfs.replication=3`**); **Kerberos SASL ZooKeeper**; **LLAP×2, Hue, 2×** Metastore & HiveServer2 (same scale as **`llap`**, all Kerberos-enabled); **Impala** (statestore, CatalogD, 3× `impalad` next to the DataNodes) with a Hue Impala editor, same as **`warehouse`**. **Ranger:** design only — [docs/secure-ranger.md](secure-ranger.md) |
+| **Adds (on top of `llap`-shaped Hive)** | MIT KDC; **HDFS with three DataNodes** (`hadoop-datanode-0/1/2`, one pod per worker, **`dfs.replication=3`**); **Kerberos SASL ZooKeeper**; **LLAP×2, Hue, 2×** Metastore & HiveServer2 (same scale as **`llap`**, all Kerberos-enabled); **Impala** (statestore, CatalogD, 3× `impalad` next to the DataNodes) with a Hue Impala editor, same as **`warehouse`**. **Ranger** Admin and the Ranger Hive authorizer on HiveServer2 ([docs/secure-ranger.md](secure-ranger.md)); **lab-health** page on NodePort 30892 ([docs/lab-health.md](lab-health.md)) |
 | **Image** | `apache/hive:nightly` (see [Images by profile](setup.md#images-by-profile)) |
 | **Hive tier** | **2** Metastore · **2** HiveServer2 · **2** LLAP daemons (same as **`llap`**, Kerberos-enabled) |
 | **Stack** | `krb5kdc → hadoop-namenode (+ 3× datanode) → mysql → zookeeper → hivemetastore×2 → llapdaemon×2 → hiveserver2×2 → impala → hue` |
@@ -121,7 +121,7 @@ Each profile uses a **different localhost port** so two stacks can stay up witho
 | **`secure`** | **localhost:11300** | **11301** | **http://localhost:11302/** | **31030–31032** |
 | **`warehouse`** | **localhost:11400** | **11401** | **http://localhost:11402/** | **31040–31042** |
 
-On **`secure`**, optional **NodePort** browser entry points (same ranges as Hue/HS2 on real clusters, or map them in **`kind/llap-cluster.yaml`**): **HDFS NameNode Web UI** **`http://<node-ip>:30971/`** (Service **`hadoop-namenode-ui`**, container port **9870**; **`nameservice`** stays headless for **`hdfs://nameservice:8020`**), **LLAP daemon UI** **`<node-ip>:31512`** (in-cluster **15002**; `warehouse` uses 30970 and 31502, so both profiles can run at once), **Ranger Admin** **`<node-ip>:30680`** (see **[secure-ranger.md](secure-ranger.md)**).
+On **`secure`**, optional **NodePort** browser entry points (same ranges as Hue/HS2 on real clusters, or map them in **`kind/llap-cluster.yaml`**): **HDFS NameNode Web UI** **`http://<node-ip>:30971/`** (Service **`hadoop-namenode-ui`**, container port **9870**; **`nameservice`** stays headless for **`hdfs://nameservice:8020`**), **LLAP daemon UI** **`<node-ip>:31512`** (in-cluster **15002**; `warehouse` uses 30970 and 31502, so both profiles can run at once), **Ranger Admin** **`<node-ip>:30681`** (`warehouse`: 30680; see **[secure-ranger.md](secure-ranger.md)**).
 
 | UI | `hiveCtl` |
 |----|-----------|

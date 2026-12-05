@@ -73,8 +73,8 @@ Kubernetes **namespace = profile name**. Run one profile at a time on a local la
 | `standalone` | Hive (embedded Derby metastore) + Hue in one pod | http://localhost:8885 | [Profiles](docs/profiles.md#standalone) |
 | `mini` | HDFS, MySQL, Metastore, HiveServer2 | http://localhost:8886 | [Profiles](docs/profiles.md#mini) |
 | `llap` | ZooKeeper, 2× Metastore/HiveServer2, 2× LLAP daemons | http://localhost:8887 | [Profiles](docs/profiles.md#llap) |
-| `secure` | Kerberos KDC, 3 DataNodes, Impala, Spark, Ranger (optional) | http://localhost:8888 | [Secure profile](docs/secure-profile.md) |
-| `warehouse` | Cassandra, Trino, PostgreSQL, Oracle, Doris, Ranger HDFS | http://localhost:8889 | [Warehouse profile](docs/warehouse-profile.md) |
+| `secure` | Kerberos KDC, 3 DataNodes, Impala, Spark, Ranger on HiveServer2, lab-health | http://localhost:8888 | [Secure profile](docs/secure-profile.md) |
+| `warehouse` | Cassandra, Trino, PostgreSQL, Oracle, Doris, Ranger on HiveServer2 and HDFS, lab-health | http://localhost:8889 | [Warehouse profile](docs/warehouse-profile.md) |
 
 `warehouse` needs a real multi-node cluster (~48 GiB+ RAM); `llap` is the largest profile that fits on kind.
 [Hardware sizes](docs/setup.md#hardware-requirements).
@@ -87,7 +87,7 @@ Kubernetes **namespace = profile name**. Run one profile at a time on a local la
 | Profiles in detail, browser UIs, ports, kind | [profiles.md](docs/profiles.md) |
 | Backup/restore, credentials, bootstrap model, lab OS users | [operations.md](docs/operations.md) · [operations notes](docs/operations-notes.md) |
 | Smoke tests, validation | [testing.md](docs/testing.md) |
-| Health supervisor (`warehouse`), stable NameNode address | [lab-health.md](docs/lab-health.md) |
+| Health supervisor (`secure`, `warehouse`), stable NameNode address | [lab-health.md](docs/lab-health.md) |
 | Hue: features, query tracking | [hue.md](docs/hue.md) · [hue-query-tracking.md](docs/hue-query-tracking.md) |
 | Kerberos `secure` profile, Ranger | [secure-profile.md](docs/secure-profile.md) · [secure-ranger.md](docs/secure-ranger.md) |
 | `warehouse` profile, Sqoop/Oozie replacements | [warehouse-profile.md](docs/warehouse-profile.md) |
@@ -110,7 +110,7 @@ Kubernetes **namespace = profile name** (`standalone`, `mini`, `llap`, `secure`,
 |--------|---------|
 | Start / stop | `./hiveCtl.sh start <profile>` · `./hiveCtl.sh stop <profile>` |
 | One component | `./hiveCtl.sh start <profile> <component>` (e.g. `hue`, `llapdaemon`, `hadoop-namenode`) |
-| Status | `./hiveCtl.sh status` · `kubectl get pods,pvc,svc -n <profile>` |
+| Status | `./hiveCtl.sh status` (state, web UI NodePort, and every Service port per component) · `kubectl get pods,pvc,svc -n <profile>` |
 | Backup / restore / cleanup | `./hiveCtl.sh backup|restore|cleanup <profile> [backup-dir]` |
 | Kind **`/var`** disk | `./hiveCtl.sh disk` ([Kind disk space](docs/operations.md#kind-disk-space-imagepullbackoff)) |
 | Grow a volume | `./hiveCtl.sh grow <profile> <pvc> <size>` (block storage only; [Storage class](docs/operations.md#storage-class)) |

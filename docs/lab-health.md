@@ -1,14 +1,18 @@
-# lab-health: health supervisor for the warehouse profile
+# lab-health: health supervisor for the secure and warehouse profiles
 
 > Usage Notice: This project is not meant for commercial use without permission and proper credit.
 > Author: j.martinez.poblete@gmail.com
 
-A small Deployment (`lab-health`, `python:3.12-slim` plus `kubectl`) that checks the `warehouse` namespace every
-5 minutes, runs test queries every minute, and reports. It never restarts anything.
+A small Deployment (`lab-health`, `python:3.12-slim` plus `kubectl`) that checks its namespace (`secure` or
+`warehouse`) every 5 minutes, runs test queries every minute, and reports. It never restarts anything. The same code
+runs in both: each run lists the namespace's Services and skips checks and test queries for services it doesn't
+have, so `secure` gets no Trino, Doris, Cassandra, PostgreSQL, or Oracle rows. `overlays/secure/lab-health` reuses
+the `warehouse` files with realm `SECURE.LAB` and its own NodePort.
 
-- **Page:** NodePort `30891` (`http://<node-ip>:30891/`, or `http://<bastion-ip>:30891/` through the bastion's
-  HAProxy NodePort range), or `kubectl port-forward svc/lab-health -n warehouse 8892:8080`.
-- **Login:** HTTP basic auth, user `admin`, password from `./hiveCtl.sh get passwd warehouse lab-health` (key
+- **Page:** NodePort `30891` on `warehouse`, `30892` on `secure` (`http://<node-ip>:<port>/`, or
+  `http://<bastion-ip>:<port>/` through the bastion's HAProxy NodePort range), or
+  `kubectl port-forward svc/lab-health -n <profile> 8892:8080`.
+- **Login:** HTTP basic auth, user `admin`, password from `./hiveCtl.sh get passwd <profile> lab-health` (key
   `lab-health-password` in Secret `hive-credentials`, generated when lab-health starts). Plain HTTP: the password
   crosses the network unencrypted, so treat it as a lab-only screen, not access control. `/healthz` stays open.
 - **Layout:** status tiles, links to every NodePort web UI (Hue, Trino, Ranger, HDFS NameNode, Spark History,
@@ -16,16 +20,16 @@ A small Deployment (`lab-health`, `python:3.12-slim` plus `kubectl`) that checks
   strip of the last hour, then the checks. Refreshes every 30 s.
 - **JSON:** `/api/status` (checks plus test query history). **Pod logs:** `/logs?pod=hue-0&tail=200` (optional `container=`, `since=1h`).
   **All logs:** `/logs/bundle?since=1h` downloads a tar.gz with every container's logs.
-- **Problems** also go to the pod log: `kubectl logs deploy/lab-health -n warehouse`.
-- **Start/stop:** `./hiveCtl.sh start|stop warehouse lab-health` (also started with the full profile).
+- **Problems** also go to the pod log: `kubectl logs deploy/lab-health -n <profile>`.
+- **Start/stop:** `./hiveCtl.sh start|stop <profile> lab-health` (also started with the full profile).
 
 ## Checks
 
 | Group | What | Bad when |
 |-------|------|----------|
 | pods | Phase, readiness, waiting reasons (CrashLoopBackOff, ImagePullBackOff), restarts in the last 24 h | Not running or ready; recent restart (warn) |
-| endpoints | TCP to the KDC, ZooKeeper, NameNode, metastores, HiveServer2, Impala, Spark Thrift, Doris, Ranger, the databases, Cassandra; HTTP to Trino (`starting:false`), Hue, the Impala coordinator, and the Doris FE | Unreachable |
-| keytabs | Every principal in Secrets `kerberos-keytabs` and `doris-keytab` against its key version (kvno) in the KDC | kvno differs or principal missing: that pod's keytab is stale; run `./hiveCtl.sh resync-keytabs warehouse` and restart it |
+| endpoints | TCP to the KDC, ZooKeeper, NameNode, metastores, HiveServer2, LLAP, Impala, Spark Thrift and History, Doris, Ranger, the databases, Cassandra; HTTP to Trino (`starting:false`), Hue, the Impala coordinator, and the Doris FE | Unreachable |
+| keytabs | Every principal in Secrets `kerberos-keytabs` and `doris-keytab` (`warehouse` only) against its key version (kvno) in the KDC | kvno differs or principal missing: that pod's keytab is stale; run `./hiveCtl.sh resync-keytabs <profile>` and restart it |
 | hdfs | `hdfs dfsadmin` on the NameNode (as `hdfs`): safe mode, live DataNodes, missing and corrupt blocks | Safe mode or missing blocks (crit); fewer than 3 DataNodes (warn) |
 | disks | `df` on every PVC mount; for local-path volumes (same device as the node's root disk) the folder's own size (`du`) plus the node disk's use | 80% (warn), 90% (crit) of the volume, or of the node disk for local-path |
 | logs | The last 5 minutes of every container's log for known failure patterns | Matches (below) |
@@ -53,6 +57,9 @@ Every minute (`CANARY_INTERVAL_SECONDS`), one count per engine; red on error, or
 | Trino: Cassandra | `system_schema.keyspaces` (expects at least one row) |
 | Doris: hive | `` hive.`default`.lab_canary `` as Doris `root` (runs `REFRESH DATABASE` once if the table is new to Doris) |
 
+On `secure`, only Hive, Impala, and Spark SQL run. With the Ranger Hive plugin on, the Hive canary works because it
+runs as `hive`, which the lab policies allow.
+
 `default.lab_canary` is an external Parquet table with three rows. lab-health creates it on start if it's missing
 and leaves it in place.
 
@@ -71,4 +78,4 @@ NameNode restart changes the pod IP but not the ClusterIP, so long-running JVMs 
 after deleting `hadoop-namenode-0` (new IP), Hive, Impala, Spark SQL, Trino, and Doris all queried without
 restarts. Clients keep the explicit principal `hdfs/hadoop-namenode-0.hadoop-namenode-headless...` (not
 `hdfs/_HOST`), so Kerberos still asks for the NameNode's real principal. The NameNode itself still binds to its pod
-name.
+name. `secure` has no `hadoop-namenode` ClusterIP Service, so lab-health checks the NameNode pod address in both.

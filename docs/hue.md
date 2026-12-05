@@ -40,7 +40,7 @@ Dashboard caveats (Hue 4.12 on Hive 4):
   query with `ORDER BY` works; pick another column or table.
 
 Hue's Hive editor also needs `TEMPUDFADMIN` on `[global]`; without it, queries fail with
-`user [admin] does not have [TEMPUDFADMIN] privilege on [global]`. `scripts/warehouse-ranger-bootstrap-hive.sh`
+`user [admin] does not have [TEMPUDFADMIN] privilege on [global]`. `scripts/ranger-bootstrap-hive.sh`
 creates an `all - global` policy for `admin`, `hive`, and `hue`.
 
 With the Ranger Hive authorizer on HiveServer2, the Ranger 2.4 plugin must tolerate Hive 4's empty action type

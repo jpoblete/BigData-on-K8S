@@ -1,6 +1,8 @@
 # Usage Notice: This project is not meant for commercial use without permission and proper credit.
 # Author: j.martinez.poblete@gmail.com
-"""Lab health supervisor: report-only checks for the warehouse namespace, served on :8080.
+"""Lab health supervisor: report-only checks for the secure or warehouse namespace, served on :8080.
+
+Checks and canaries for services the namespace does not run (Trino, Doris, Cassandra, ... on secure) are skipped.
 
 /            HTML summary: canary queries, service links, checks
 /api/status  JSON of the last run and the canary history
@@ -24,13 +26,14 @@ SVC = lambda name: "%s.%s.svc.cluster.local" % (name, NS)
 
 TCP_CHECKS = [
     ("kdc", SVC("krb5kdc"), 88), ("zookeeper", SVC("zookeeper"), 2181),
-    ("namenode-rpc", SVC("hadoop-namenode"), 8020), ("mysql", SVC("mysql"), 3306),
+    ("namenode-rpc", "hadoop-namenode-0." + SVC("hadoop-namenode-headless"), 8020), ("mysql", SVC("mysql"), 3306),
     ("postgres", SVC("postgres"), 5432), ("oracle", SVC("oracle"), 1521), ("cassandra", SVC("cassandra"), 9042),
     ("metastore-0", "hivemetastore-0." + SVC("hivemetastore-headless"), 9083),
     ("metastore-1", "hivemetastore-1." + SVC("hivemetastore-headless"), 9083),
     ("hiveserver2", SVC("hiveserver2"), 10000), ("impala", SVC("impala"), 21050),
     ("spark-thrift", SVC("spark-thrift"), 10000), ("doris-fe", SVC("doris-fe-service"), 9030),
-    ("ranger", SVC("ranger"), 6080),
+    ("ranger", SVC("ranger"), 6080), ("llapdaemon", SVC("llapdaemon"), 15001),
+    ("spark-history", SVC("spark-history"), 18080),
 ]
 HTTP_CHECKS = [
     ("trino", "http://%s:8080/v1/info" % SVC("trino"), lambda b: '"starting":false' in b.replace(" ", "")),
@@ -72,6 +75,9 @@ TRINO_CANARIES = [
     ("Trino: Cassandra", "SELECT count(*) FROM cassandra.system_schema.keyspaces", None),
 ]
 CANARY_ORDER = list(HIVE_URLS) + [c[0] for c in TRINO_CANARIES] + ["Doris: hive"]
+# Service each canary needs; a canary whose Service is missing from the namespace is not run or shown.
+CANARY_SERVICE = dict({"Hive": "hiveserver2", "Impala": "impala", "Spark SQL": "spark-thrift",
+                       "Doris: hive": "doris-fe-service"}, **{c[0]: "trino" for c in TRINO_CANARIES})
 # Web UIs reachable through NodePorts, by Service and port name; anything else HTTP-looking is listed by name.
 UI_NAMES = {("hue", "http"): "Hue", ("trino", "http"): "Trino", ("ranger", "http"): "Ranger",
             ("hadoop-namenode-ui", "http"): "HDFS NameNode", ("spark-history", "http"): "Spark History",
@@ -79,6 +85,7 @@ UI_NAMES = {("hue", "http"): "Hue", ("trino", "http"): "Trino", ("ranger", "http
 
 state = {"started": None, "finished": None, "checks": [], "running": False}
 canaries = collections.OrderedDict((n, collections.deque(maxlen=60)) for n in CANARY_ORDER)
+active_canaries = set(CANARY_ORDER)
 lock = threading.Lock()
 
 
@@ -96,6 +103,23 @@ def kjson(*args):
     if rc:
         raise RuntimeError(err.strip())
     return json.loads(out)
+
+
+def services():
+    try:
+        return {s["metadata"]["name"] for s in kjson("get", "svc")["items"]}
+    except Exception:
+        return None  # unknown: run everything rather than hide checks
+
+
+def service_of(host):
+    """Service name in <svc>.<ns>.svc... or <pod>.<svc>.<ns>.svc..."""
+    parts = host.split(".")
+    return parts[parts.index(NS) - 1] if NS in parts else parts[0]
+
+
+def present(svcs, name):
+    return svcs is None or name in svcs
 
 
 def check(results, group, name, status, detail=""):
@@ -129,13 +153,18 @@ def check_pods(results, pods):
 
 
 def check_endpoints(results):
+    svcs = services()
     for name, host, port in TCP_CHECKS:
+        if not present(svcs, service_of(host)):
+            continue
         try:
             socket.create_connection((host, port), timeout=5).close()
             check(results, "endpoints", name, "ok", "%s:%d" % (host.split(".")[0], port))
         except OSError as e:
             check(results, "endpoints", name, "crit", "%s:%d %s" % (host, port, e))
     for name, url, ok in HTTP_CHECKS:
+        if not present(svcs, service_of(urlparse(url).hostname)):
+            continue
         try:
             body = urllib.request.urlopen(url, timeout=10).read().decode("utf-8", "replace")
             good = ok(body) if ok else True
@@ -176,7 +205,8 @@ def check_keytabs(results, pods):
         try:
             s = kjson("get", "secret", secret, "--show-managed-fields")
         except Exception as e:
-            check(results, "keytabs", secret, "warn", str(e)[:160])
+            if "NotFound" not in str(e) or secret == "kerberos-keytabs":
+                check(results, "keytabs", secret, "warn", str(e)[:160])
             continue
         changed = max([parse_ts(m["time"]) for m in s["metadata"].get("managedFields", []) if m.get("time")]
                       or [parse_ts(s["metadata"]["creationTimestamp"])])
@@ -330,8 +360,11 @@ def record(name, ok, ms, detail):
         canaries[name].append({"at": now().isoformat(), "ok": ok, "ms": ms, "detail": detail[:300]})
 
 
-def beeline_canaries(setup):
+def beeline_canaries(setup, active):
     """Run the HiveServer2-protocol canaries in one exec on hiveserver2-0, as hive (host keytab)."""
+    urls = collections.OrderedDict((n, u) for n, u in HIVE_URLS.items() if n in active)
+    if "Hive" not in urls:
+        return
     sql = "SELECT count(*) FROM %s" % CANARY_TABLE
     lines = ["export KRB5CCNAME=/tmp/krb5cc_labhealth",
              'kinit -kt /home/hive/host-service.keytab "hive/$(hostname -f)@%s" || exit 9' % REALM,
@@ -341,15 +374,16 @@ def beeline_canaries(setup):
         lines += ['bl "$BEELINE_URL" "CREATE EXTERNAL TABLE IF NOT EXISTS %s (id INT) STORED AS PARQUET" >/dev/null'
                   % CANARY_TABLE,
                   'n=$(bl "$BEELINE_URL" "%s" | grep -E "^[0-9]+$" | tail -1)' % sql,
-                  '[ "$n" = "0" ] && bl "$BEELINE_URL" "INSERT INTO %s VALUES (1),(2),(3)" >/dev/null' % CANARY_TABLE,
-                  'bl "%s" "INVALIDATE METADATA %s" >/dev/null' % (HIVE_URLS["Impala"], CANARY_TABLE)]
-    for name, url in HIVE_URLS.items():
+                  '[ "$n" = "0" ] && bl "$BEELINE_URL" "INSERT INTO %s VALUES (1),(2),(3)" >/dev/null' % CANARY_TABLE]
+        if "Impala" in urls:
+            lines.append('bl "%s" "INVALIDATE METADATA %s" >/dev/null' % (urls["Impala"], CANARY_TABLE))
+    for name, url in urls.items():
         lines += ['s=$(date +%s%3N); out=$(bl "' + url + '" "' + sql + '"); e=$(date +%s%3N)',
                   'echo "@@' + name + '|$((e - s))"; echo "$out"']
     rc, out, err = sh(["kubectl", "-n", NS, "exec", "-i", "hiveserver2-0", "--", "bash", "-s"],
                       timeout=CANARY_INTERVAL * 3, stdin="\n".join(lines) + "\n")
     if rc == 9 or "@@" not in out:
-        for name in HIVE_URLS:
+        for name in urls:
             record(name, False, 0, "kinit or exec on hiveserver2-0 failed: " + (err or out).strip()[-200:])
         return
     for block in out.split("@@")[1:]:
@@ -374,8 +408,10 @@ def trino(sql, timeout=30):
         resp = json.load(urllib.request.urlopen(resp["nextUri"], timeout=timeout))
 
 
-def trino_canaries():
+def trino_canaries(active):
     for name, sql, expect in TRINO_CANARIES:
+        if name not in active:
+            continue
         t = time.time()
         try:
             n = trino(sql)[0][0]
@@ -384,7 +420,9 @@ def trino_canaries():
             record(name, False, int((time.time() - t) * 1000), str(e))
 
 
-def doris_canary():
+def doris_canary(active):
+    if "Doris: hive" not in active:
+        return
     if not DORIS_ROOT_PASSWORD:
         return record("Doris: hive", False, 0, "DORIS_ROOT_PASSWORD not set")
     db, table = CANARY_TABLE.split(".")
@@ -408,7 +446,12 @@ def canary_loop():
     setup = True
     while True:
         started = time.time()
-        for fn, args in ((beeline_canaries, (setup,)), (trino_canaries, ()), (doris_canary, ())):
+        svcs = services()
+        active = {n for n in CANARY_ORDER if present(svcs, CANARY_SERVICE[n])}
+        with lock:
+            active_canaries.clear()
+            active_canaries.update(active)
+        for fn, args in ((beeline_canaries, (setup, active)), (trino_canaries, (active,)), (doris_canary, (active,))):
             try:
                 fn(*args)
             except Exception as e:
@@ -450,7 +493,7 @@ def canary_status(hist):
 def render(host):
     with lock:
         s = json.loads(json.dumps(state))
-        cans = {n: list(h) for n, h in canaries.items()}
+        cans = collections.OrderedDict((n, list(h)) for n, h in canaries.items() if n in active_canaries)
     e = html.escape
     counts = collections.Counter(r["status"] for r in s["checks"])
     can_states = collections.Counter(canary_status(h) for h in cans.values())
@@ -544,7 +587,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, render(host), "text/html; charset=utf-8")
         if u.path == "/api/status":
             with lock:
-                return self.send(200, json.dumps(dict(state, canaries={n: list(h) for n, h in canaries.items()}),
+                return self.send(200, json.dumps(dict(state, canaries={n: list(h) for n, h in canaries.items()
+                                                                       if n in active_canaries}),
                                                  indent=1), "application/json")
         if u.path == "/logs":
             pod = valid(q.get("pod"), r"[a-z0-9][a-z0-9.\-]{0,252}")

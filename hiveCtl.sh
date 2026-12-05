@@ -66,14 +66,11 @@ function help(){
    echo "  standalone 11000-11002 · mini 11100-11102 · llap 11200-11202 · secure 11300-11302 · warehouse 11400-11402"
    echo "  Disable: HIVECTL_HS2_PORT_FORWARD=0   Override bases: HIVECTL_HS2_LOCAL_PORT_BASE=<port>"
    echo "Profile secure: llap-shaped Hive (2 HMS, 2 HS2, 2 LLAP) + KDC, NN + 3 DNs, ZK, Hue (./hiveCtl.sh start secure)"
-   echo "Ranger (secure, optional): HIVECTL_SECURE_RANGER=1 ./hiveCtl.sh start secure   or: ./hiveCtl.sh start secure ranger"
-   echo "  NodePort 30680. Browser URL: HIVECTL_RANGER_EXTERNAL_URL (default http://127.0.0.1:6080)"
+   echo "Ranger (secure, warehouse): part of start; leave out with HIVECTL_SECURE_RANGER=0 / HIVECTL_WAREHOUSE_RANGER=0"
+   echo "  NodePort 30681 (secure), 30680 (warehouse). Browser URL: HIVECTL_RANGER_EXTERNAL_URL (default http://127.0.0.1:6080)"
    echo "  Ranger Admin image: jpoblete73/ranger:2.4.0 (arm64 + amd64). Override: RANGER_ADMIN_IMAGE=<image>"
-   echo "Ranger Hive plugin (secure HS2 Phase 2): build docker/hive-ranger, then HIVECTL_SECURE_RANGER_HS2=1 ./hiveCtl.sh start secure hiveserver2"
-   echo "  With HS2 plugin, hiveCtl creates secure_hive + lab admin policies (HIVECTL_SECURE_RANGER_BOOTSTRAP_HIVE=auto; 0 to skip)"
-   echo "  Image: HIVE_RANGER_IMAGE=hive-on-k8s/hive-ranger:2.4.0-nightly (default)"
-   echo "  Kind: hiveCtl runs 'kind load docker-image' for that tag when present locally (HIVECTL_KIND_LOAD=0 to skip)"
-   echo "  Kind cluster name: HIVECTL_KIND_CLUSTER_NAME or KIND_CLUSTER (else inferred from node name, e.g. desktop)"
+   echo "Ranger Hive plugin on HiveServer2 (secure, warehouse): on with Ranger; image jpoblete73/hive-ranger:4-nightly"
+   echo "  Starting Ranger creates <profile>_hive + lab policies (admin, hive, hue). Plain HS2: HIVECTL_SECURE_RANGER_HS2=0 / HIVECTL_WAREHOUSE_RANGER_HS2=0"
    echo "Hive SYS schema: after HiveServer2 is Ready, hiveCtl runs schematool -initSchema -dbType hive once on one HS2 pod"
    echo "  (standalone: hive-0 container hiveserver2). JDBC URL is that pod's BEELINE_URL. metaDbType mysql (mini|llap|secure) or derby (standalone)."
    echo "  Skips when database sys already exists. Disable: HIVECTL_HIVE_SYS_SCHEMA=0"
@@ -675,7 +672,7 @@ function ensureDorisKeytab(){
    kubectl create secret generic doris-keytab -n "${namespace}" --from-file=doris.keytab="${tmpdir}/doris.keytab" \
       --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 }
-# SPNEGO keytab for Ranger Admin (warehouse): Kerberized plugins (HDFS NameNode) download policies from the
+# SPNEGO keytab for Ranger Admin: Kerberized plugins (HDFS NameNode, HiveServer2) download policies from the
 # /secure/ endpoint, which requires Kerberos auth on Ranger Admin.
 function ensureRangerSpnegoKeytab(){
    local namespace="$1"
@@ -712,9 +709,15 @@ function ensureWarehouseRangerHdfsBootstrap(){
    echo "Applying Ranger HDFS bootstrap (warehouse_hdfs) ..."
    bash "${HIVECTL_ROOT}/scripts/warehouse-ranger-bootstrap-hdfs.sh" "${namespace}" \
       || echo "Warning: Ranger HDFS bootstrap failed; rerun scripts/warehouse-ranger-bootstrap-hdfs.sh ${namespace}"
-   echo "Applying Ranger Hive bootstrap (warehouse_hive) ..."
-   bash "${HIVECTL_ROOT}/scripts/warehouse-ranger-bootstrap-hive.sh" "${namespace}" \
-      || echo "Warning: Ranger Hive bootstrap failed; HS2 denies everything until it runs: scripts/warehouse-ranger-bootstrap-hive.sh ${namespace}"
+   ensureRangerHiveBootstrap "${namespace}"
+}
+# Ranger Hive service <namespace>_hive and lab policies (idempotent), before HiveServer2 starts with the plugin.
+function ensureRangerHiveBootstrap(){
+   local namespace="$1"
+
+   echo "Applying Ranger Hive bootstrap (${namespace}_hive) ..."
+   bash "${HIVECTL_ROOT}/scripts/ranger-bootstrap-hive.sh" "${namespace}" \
+      || echo "Warning: Ranger Hive bootstrap failed; HS2 denies everything until it runs: scripts/ranger-bootstrap-hive.sh ${namespace}"
 }
 # Run SQL from stdin against the Doris FE (MySQL protocol, port 9030) from a throwaway mysql client pod.
 function dorisSql(){
@@ -1004,6 +1007,9 @@ function overlayWebUiNodePort(){
       ranger)
          np="$(kubectl get svc ranger -n "${namespace}" -o jsonpath='{.spec.ports[?(@.name=="http")].nodePort}' 2>/dev/null)"
          ;;
+      lab-health)
+         np="$(kubectl get svc lab-health -n "${namespace}" -o jsonpath='{.spec.ports[?(@.name=="http")].nodePort}' 2>/dev/null)"
+         ;;
       trino)
          # Trino coordinator UI (NodePort 30080, served by the coordinator; reachable via the bastion)
          np="$(kubectl get svc trino -n "${namespace}" -o jsonpath='{.spec.ports[?(@.name=="http")].nodePort}' 2>/dev/null)"
@@ -1094,6 +1100,10 @@ function activeOverlays(){
    local service=""
    local state=""
    local status=0
+   local ui_np=""
+   local ports=""
+   local ports_namespace=""
+   local namespace_ports=""
 
    for target in $(overlays); do
        overlayActive "${target}"
@@ -1108,22 +1118,41 @@ function activeOverlays(){
 
    if [ -n "${arg}" ]; then
       echo "Active Overlays:"
-      printf "  %-28s  %-40s  %s\n" "COMPONENT" "STATE" "WEB UI (NodePort)"
+      printf "  %-28s  %-32s  %-9s  %s\n" "COMPONENT" "STATE" "WEB UI" "PORTS (service port[:NodePort])"
       while IFS= read -r target; do
          [ -n "${target}" ] || continue
          namespace="${target%_*}"
          service="${target#*_}"
+         if [ "${namespace}" != "${ports_namespace}" ]; then
+            ports_namespace="${namespace}"
+            namespace_ports="$(namespaceServicePorts "${namespace}")"
+         fi
          state="$(overlayComponentState "${namespace}" "${service}")" || true
          ui_np="$(overlayWebUiNodePort "${namespace}" "${service}")"
-         if [ -z "${ui_np}" ]; then
-            ui_np="-"
-         fi
-         printf "  %-28s  %-40s  %s\n" "${target}" "${state:-unknown}" "${ui_np}"
+         ports="$(printf '%s\n' "${namespace_ports}" | awk -v c="${service}" '
+            $1 == c { split($2, a, ":"); p = a[1]
+                      if (!(p in v)) { o[++n] = p; v[p] = $2 } else if ($2 ~ /:/) v[p] = $2 }
+            END { for (i = 1; i <= n; i++) printf "%s%s", (i > 1 ? " " : ""), v[o[i]] }')"
+         printf "  %-28s  %-32s  %-9s  %s\n" "${target}" "${state:-unknown}" "${ui_np:--}" "${ports:--}"
       done <<< "${active_list}"
       return "${status}"
    fi
    printf "%s" "${active_list}"
    return "${status}"
+}
+# One "<component> <port>[:<nodePort>]" line per Service port in a namespace. The component is the Service's app
+# label (Doris: its operator label), else the Service name without -headless/-service/-internal.
+function namespaceServicePorts(){
+   local namespace="$1"
+
+   # shellcheck disable=SC2016
+   kubectl get svc -n "${namespace}" -o go-template='{{range .items}}{{$c := ""}}{{with .metadata.labels}}{{$c = or (index . "app") (index . "app.doris.ownerreference/name") ""}}{{end}}{{$c}}{{range .spec.ports}} {{.port}}{{with .nodePort}}:{{.}}{{end}}{{end}}{{"\n"}}{{end}}' 2>/dev/null \
+      | paste -d ' ' <(kubectl get svc -n "${namespace}" -o name 2>/dev/null | sed 's|^service/||') - \
+      | awk '{
+           name = $1; c = $2
+           if ($2 ~ /^[0-9]/) { c = name; sub(/-(headless|service|internal)$/, "", c); start = 2 } else start = 3
+           for (i = start; i <= NF; i++) print c, $i
+        }'
 }
 # Return success when the requested overlay exists in the project.
 function overlayExists(){
@@ -1262,9 +1291,9 @@ function waitForStopped(){
 
    waitForDeleted 180 statefulsets,deployments,pods -n "${namespace}" --selector="app=${service}"
 }
-# secure HS2: default overlay or Phase 2 Ranger authorizer (HIVECTL_SECURE_RANGER_HS2=1).
+# secure HS2: Ranger Hive authorizer by default (needs Ranger); HIVECTL_SECURE_RANGER_HS2=0 for plain HS2.
 function secureHiveserver2OverlayPath(){
-   if [ "${HIVECTL_SECURE_RANGER_HS2:-0}" = "1" ]; then
+   if [ "${HIVECTL_SECURE_RANGER:-1}" = "1" ] && [ "${HIVECTL_SECURE_RANGER_HS2:-1}" = "1" ]; then
       echo "./overlays/secure/hiveserver2-ranger/"
    else
       echo "./overlays/secure/hiveserver2/"
@@ -1281,13 +1310,8 @@ function warehouseHiveserver2OverlayPath(){
 function applyOverlayKustomize(){
    local overlay_path="$1"
    local manifest=""
-   local ranger_image=""
 
    manifest="$(kustomize build "${overlay_path}" --load-restrictor LoadRestrictionsNone)" || return 1
-   if [[ "${overlay_path}" == *hiveserver2-ranger* ]]; then
-      ranger_image="${HIVE_RANGER_IMAGE:-hive-on-k8s/hive-ranger:2.4.0-nightly}"
-      manifest="$(printf '%s\n' "${manifest}" | sed "s|image: hive-on-k8s/hive-ranger:2.4.0-nightly|image: ${ranger_image}|g")"
-   fi
    if [[ "${overlay_path}" == */ranger/ ]] || [[ "${overlay_path}" == */ranger ]]; then
       if [ -n "${RANGER_ADMIN_IMAGE:-}" ]; then
          manifest="$(printf '%s\n' "${manifest}" | sed "s|image: jpoblete73/ranger:2.4.0|image: ${RANGER_ADMIN_IMAGE}|g")"
@@ -1328,19 +1352,12 @@ function startOverlay(){
 
    if [ "${target}" = "secure_hiveserver2" ]; then
       overlay_path="$(secureHiveserver2OverlayPath)"
-      if [ "${HIVECTL_SECURE_RANGER_HS2:-0}" = "1" ]; then
-         echo "HS2 overlay: Ranger Hive plugin (Phase 2); image ${HIVE_RANGER_IMAGE:-hive-on-k8s/hive-ranger:2.4.0-nightly}"
-      fi
    fi
    if [ "${target}" = "warehouse_hiveserver2" ]; then
       overlay_path="$(warehouseHiveserver2OverlayPath)"
    fi
 
    ensureDeployPrerequisitesOnce || return 1
-
-   if [ "${target}" = "secure_hiveserver2" ]; then
-      ensureSecureRangerHs2KindImage || return 1
-   fi
 
    if [ "${target}" = "warehouse_llapdaemon" ]; then
       warnIfNoLlapNodes
@@ -1404,9 +1421,7 @@ function startOverlay(){
             if [ "${HIVECTL_RANGER_REINIT:-0}" = "1" ]; then
                reinitRangerDatabase "${namespace}" || return 1
             fi
-            if [ "${namespace}" = "warehouse" ]; then
-               ensureRangerSpnegoKeytab "${namespace}" || return 1
-            fi
+            ensureRangerSpnegoKeytab "${namespace}" || return 1
          fi
          if { [ "${namespace}" = "secure" ] || [ "${namespace}" = "warehouse" ]; } && [ "${service}" = "impala" ]; then
             ensureImpalaKeytabs "${namespace}" || return 1
@@ -1453,9 +1468,7 @@ function startOverlay(){
                if [ "${HIVECTL_RANGER_REINIT:-0}" = "1" ]; then
                   reinitRangerDatabase "${namespace}" || return 1
                fi
-               if [ "${namespace}" = "warehouse" ]; then
-                  ensureRangerSpnegoKeytab "${namespace}" || return 1
-               fi
+               ensureRangerSpnegoKeytab "${namespace}" || return 1
             fi
             applyOverlayKustomize "${overlay_path}" || return 1
             if { [ "${namespace}" = "secure" ] || [ "${namespace}" = "warehouse" ]; } && [ "${service}" = "ranger" ]; then
@@ -1467,6 +1480,9 @@ function startOverlay(){
             fi
             if [ "${target}" = "warehouse_ranger" ]; then
                ensureWarehouseRangerHdfsBootstrap "${namespace}"
+            fi
+            if [ "${target}" = "secure_ranger" ]; then
+               ensureRangerHiveBootstrap "${namespace}"
             fi
          else
             echo "Overlay: ${target} DOES NOT EXIST"
@@ -1488,17 +1504,6 @@ function startOverlay(){
    fi
    if [ "${namespace}" = "secure" ] && [ "${service}" = "ranger" ]; then
       ensureRangerPortForward "${namespace}" || true
-   fi
-   if [ "${namespace}" = "secure" ] && [ "${service}" = "hiveserver2" ]; then
-      # Policies must exist before schematool. The plugin denies CREATE until it polls them.
-      if ! ensureSecureRangerHiveBootstrap "${namespace}"; then
-         echo "Ranger Hive bootstrap failed; Hive SYS schema init needs secure_hive policies" >&2
-         return 1
-      fi
-      if [ "${HIVECTL_SECURE_RANGER_HS2:-0}" = "1" ] && ! secureRangerHiveBootstrapDisabled; then
-         echo "Waiting 35s for HS2 to poll Ranger policies before Hive SYS schema init ..."
-         sleep 35
-      fi
    fi
    if hs2OverlayServiceStarted "${namespace}" "${service}"; then
       ensureHs2PortForward "${namespace}" || true
@@ -2492,40 +2497,6 @@ function rangerAdminPasswordHint(){
    local namespace="${1:-secure}"
    echo "Ranger login user: admin   password: kubectl get secret hive-credentials -n ${namespace} -o jsonpath='{.data.ranger-admin-password}' | base64 -d; echo"
 }
-# True when automatic secure_hive + admin policy bootstrap should be skipped.
-function secureRangerHiveBootstrapDisabled(){
-   case "${HIVECTL_SECURE_RANGER_BOOTSTRAP_HIVE:-auto}" in
-      0|false|no|off|disable|disabled) return 0 ;;
-      auto)
-         [ "${HIVECTL_SECURE_RANGER_HS2:-0}" = "1" ] || return 0
-         return 1
-         ;;
-      *) return 1 ;;
-   esac
-}
-# Create secure_hive in Ranger and apply scripts/secure-ranger-admin-default-and-owner.sh (idempotent).
-function ensureSecureRangerHiveBootstrap(){
-   local namespace="${1:-secure}"
-   local bootstrap_script="${HIVECTL_ROOT}/scripts/secure-ranger-bootstrap-hive.sh"
-
-   case "${namespace}" in secure|warehouse) ;; *) return 0 ;; esac
-   if secureRangerHiveBootstrapDisabled; then
-      return 0
-   fi
-   overlayActive "secure_ranger" || return 0
-   rangerPodRunningAndReady "${namespace}" || return 0
-   if [ ! -x "${bootstrap_script}" ]; then
-      echo "Warning: missing ${bootstrap_script}; skip Ranger Hive bootstrap"
-      return 0
-   fi
-   echo "Ranger Hive bootstrap: secure_hive service + lab admin policies ..."
-   if ! "${bootstrap_script}" "${namespace}"; then
-      echo "Warning: Ranger Hive bootstrap failed (HS2 auth may deny until secure_hive exists in Admin)"
-      return 1
-   fi
-   echo "Ranger Hive bootstrap done (HS2 plugin poll ~30s; restart HS2 if policies seem stale)"
-   return 0
-}
 function ensureRangerPortForward(){
    local namespace="${1:-secure}"
    local port=""
@@ -2717,7 +2688,7 @@ function ensureKindLocalImage(){
    command -v kind >/dev/null 2>&1 || return 0
    if ! docker image inspect "${image}" >/dev/null 2>&1; then
       echo "hiveCtl: local Docker image not found: ${image}" >&2
-      echo "hiveCtl: build it first (see docker/hive-ranger/README.md), or set HIVE_RANGER_IMAGE to a pullable tag." >&2
+      echo "hiveCtl: build it first, or push it to a registry the cluster can pull from." >&2
       return 1
    fi
    cluster="$(kindClusterName)" || {
@@ -2726,10 +2697,6 @@ function ensureKindLocalImage(){
    }
    echo "hiveCtl: kind load docker-image ${image} --name ${cluster}"
    kind load docker-image "${image}" --name "${cluster}" || return 1
-}
-function ensureSecureRangerHs2KindImage(){
-   [ "${HIVECTL_SECURE_RANGER_HS2:-0}" = "1" ] || return 0
-   ensureKindLocalImage "${HIVE_RANGER_IMAGE:-hive-on-k8s/hive-ranger:2.4.0-nightly}"
 }
 # LLAP daemons schedule onto nodes labeled node-role.kubernetes.io/llap (EC2/Cloudera: label worker nodes first).
 # Warn (do not block) when no labeled node exists, so a missing label is visible instead of silently Pending.
@@ -3067,10 +3034,10 @@ function startStack(){
          ensureAdminSecrets "${namespace}" || return 1
          llapNodeArchSummary
          components=(krb5kdc hadoop-namenode mysql)
-         if [ "${HIVECTL_SECURE_RANGER:-0}" = "1" ]; then
+         if [ "${HIVECTL_SECURE_RANGER:-1}" = "1" ]; then
             components+=(ranger)
          fi
-         components+=(zookeeper hivemetastore llapdaemon hiveserver2 impala spark hue)
+         components+=(zookeeper hivemetastore llapdaemon hiveserver2 impala spark hue lab-health)
          ;;
       warehouse)
          # Startup order: KDC -> ZooKeeper/Hadoop -> Cassandra ring + trino DC -> MySQL/Postgres/Oracle -> Ranger -> HMS -> LLAP -> HS2 -> Impala -> Trino -> Doris -> Spark -> Hue
@@ -3139,7 +3106,7 @@ function stopStack(){
          components=(hue hiveserver2 llapdaemon hivemetastore zookeeper mysql hadoop)
          ;;
       secure)
-         components=(hue spark impala hiveserver2 llapdaemon hivemetastore zookeeper)
+         components=(lab-health hue spark impala hiveserver2 llapdaemon hivemetastore zookeeper)
          overlayActive "secure_ranger"
          if [ $? -eq 0 ]; then
             components+=(ranger)
@@ -4244,9 +4211,9 @@ function passwdAliasesForOverlay(){
    local overlay="$1"
    case "${overlay}" in
       secure|warehouse)
-         echo "mysql-root hive-mysql hue-admin hue-mysql hue-secret-key ranger-admin ranger-db krb5-master krb5-kadmin root hive hadoop beeline admin"
+         echo "mysql-root hive-mysql hue-admin hue-mysql hue-secret-key ranger-admin ranger-db krb5-master krb5-kadmin root hive hadoop beeline admin lab-health"
          if [ "${overlay}" = "warehouse" ]; then
-            echo "doris-root doris-admin lab-health $(dorisUsers | sed 's/[^ ]*/doris-user-&/g')"
+            echo "doris-root doris-admin $(dorisUsers | sed 's/[^ ]*/doris-user-&/g')"
          fi
          ;;
       standalone|llap|mini)
@@ -4287,7 +4254,7 @@ hive hive-password Lab Hive service / JDBC material
 hadoop hadoop-password Lab Hadoop service material
 beeline beeline-password Beeline JDBC (often same as hive at create)
 admin admin-password Lab admin slot (not the Hue or Ranger UI login)
-lab-health lab-health-password lab-health status page user admin (warehouse)
+lab-health lab-health-password lab-health status page user admin (secure, warehouse)
 EOF
       echo ""
       echo "Profiles:"
