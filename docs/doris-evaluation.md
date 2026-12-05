@@ -188,6 +188,13 @@ lead comes from here. A fair comparison needs a larger table.
 
 Engine and catalogs:
 
+- **JDBC drivers need internet access.** The `mysql`, `postgres`, and `oracle` catalogs set `driver_url` to Maven
+  Central, and the Doris FE and BE pods download the drivers from there. Without egress, `CREATE CATALOG` or the
+  first query fails. For an air-gapped cluster, copy the jars into `jdbc_drivers/` on the FE and BEs and set
+  `driver_url` to the file name.
+- **No Cassandra catalog.** Doris has no Cassandra connector, and its JDBC catalog accepts only a fixed list of
+  databases, chosen from the JDBC URL prefix. A Cassandra JDBC driver (`jdbc:cassandra://...`) fails with
+  `Unsupported jdbc database type`. Query Cassandra from Trino.
 - **Iceberg goes through the metastore, not the REST catalog.** The Iceberg REST catalog (`:9001`) cannot read
   Kerberized HDFS from Doris 4.1.5. The metastore route reads and writes the same tables Spark, Trino, and Impala
   use, so nothing is lost, but REST-only features (vended credentials, REST commit semantics) are not used.
