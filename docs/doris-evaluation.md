@@ -45,7 +45,7 @@ HIVECTL_WAREHOUSE_DORIS=0 ./hiveCtl.sh start warehouse   # profile without Doris
 5. First boot only: as passwordless `root`, creates `doris_admin` (ADMIN) and sets the root password, labels
    `doris-admin` with `doris-bootstrapped=true`, and patches `spec.authSecret: doris-admin` into the DorisCluster.
    Later starts patch `authSecret` right after apply.
-6. Drops and recreates the `hive` and `iceberg` catalogs from `catalogs.sql` (ConfigMap `doris-catalogs`), and
+6. Drops and recreates the `hive`, `iceberg`, `mysql`, `postgres`, and `oracle` catalogs (Doris has no Cassandra catalog) from `catalogs.sql` (ConfigMap `doris-catalogs`), and
    (re)grants the `doris_rw` role.
 7. Creates or resets the Doris users in `HIVECTL_DORIS_USERS` and grants them `doris_rw`.
 

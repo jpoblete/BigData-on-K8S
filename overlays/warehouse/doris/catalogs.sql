@@ -55,9 +55,45 @@ CREATE CATALOG iceberg PROPERTIES (
   'dfs.data.transfer.protection' = 'authentication'
 );
 
+-- JDBC catalogs with Trino's database users. hiveCtl replaces the @...@ password placeholders from hive-credentials;
+-- Doris downloads the drivers from Maven Central. Doris has no Cassandra catalog.
+DROP CATALOG IF EXISTS mysql;
+CREATE CATALOG mysql PROPERTIES (
+  'type' = 'jdbc',
+  'user' = 'trino',
+  'password' = '@MYSQL_TRINO_PASSWORD@',
+  'jdbc_url' = 'jdbc:mysql://mysql.warehouse.svc.cluster.local:3306',
+  'driver_url' = 'https://repo1.maven.org/maven2/com/mysql/mysql-connector-j/8.4.0/mysql-connector-j-8.4.0.jar',
+  'driver_class' = 'com.mysql.cj.jdbc.Driver'
+);
+
+DROP CATALOG IF EXISTS postgres;
+CREATE CATALOG postgres PROPERTIES (
+  'type' = 'jdbc',
+  'user' = 'trino',
+  'password' = '@POSTGRES_TRINO_PASSWORD@',
+  'jdbc_url' = 'jdbc:postgresql://postgres.warehouse.svc.cluster.local:5432/bigdata',
+  'driver_url' = 'https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.4/postgresql-42.7.4.jar',
+  'driver_class' = 'org.postgresql.Driver'
+);
+
+DROP CATALOG IF EXISTS oracle;
+CREATE CATALOG oracle PROPERTIES (
+  'type' = 'jdbc',
+  'user' = 'trino',
+  'password' = '@ORACLE_TRINO_PASSWORD@',
+  'jdbc_url' = 'jdbc:oracle:thin:@oracle.warehouse.svc.cluster.local:1521/FREEPDB1',
+  'driver_url' = 'https://repo1.maven.org/maven2/com/oracle/database/jdbc/ojdbc8/23.6.0.24.10/ojdbc8-23.6.0.24.10.jar',
+  'driver_class' = 'oracle.jdbc.driver.OracleDriver',
+  'lower_case_meta_names' = 'true'
+);
+
 -- Role for the per-user Doris accounts (HIVECTL_DORIS_USERS) used from Hue: read/write on Doris, Hive, and Iceberg
 -- tables. Hive and Iceberg writes reach HMS and HDFS as the doris principal, not as the Doris user.
 CREATE ROLE IF NOT EXISTS doris_rw;
 GRANT SELECT_PRIV, LOAD_PRIV, ALTER_PRIV, CREATE_PRIV, DROP_PRIV, SHOW_VIEW_PRIV ON internal.*.* TO ROLE 'doris_rw';
 GRANT SELECT_PRIV, LOAD_PRIV, ALTER_PRIV, CREATE_PRIV, DROP_PRIV, SHOW_VIEW_PRIV ON hive.*.* TO ROLE 'doris_rw';
 GRANT SELECT_PRIV, LOAD_PRIV, ALTER_PRIV, CREATE_PRIV, DROP_PRIV, SHOW_VIEW_PRIV ON iceberg.*.* TO ROLE 'doris_rw';
+GRANT SELECT_PRIV, SHOW_VIEW_PRIV ON mysql.*.* TO ROLE 'doris_rw';
+GRANT SELECT_PRIV, SHOW_VIEW_PRIV ON postgres.*.* TO ROLE 'doris_rw';
+GRANT SELECT_PRIV, SHOW_VIEW_PRIV ON oracle.*.* TO ROLE 'doris_rw';

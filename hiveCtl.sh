@@ -736,6 +736,9 @@ function ensureDorisBootstrap(){
    local user=""
    local user_pw=""
    local users_sql=""
+   local catalogs_sql=""
+   local db=""
+   local db_pw=""
 
    root_pw="$(kubectl get secret hive-credentials -n "${namespace}" -o jsonpath='{.data.doris-root-password}' | base64 -d)"
    admin_pw="$(kubectl get secret hive-credentials -n "${namespace}" -o jsonpath='{.data.doris-admin-password}' | base64 -d)"
@@ -749,9 +752,13 @@ SQL
    fi
    kubectl label secret doris-admin -n "${namespace}" doris-bootstrapped=true --overwrite >/dev/null || return 1
    kubectl patch doriscluster doris -n "${namespace}" --type merge -p '{"spec":{"authSecret":"doris-admin"}}' >/dev/null || return 1
-   echo "Creating the Doris hive and iceberg catalogs and the doris_rw role ..."
-   kubectl get configmap doris-catalogs -n "${namespace}" -o jsonpath='{.data.catalogs\.sql}' \
-      | dorisSql "${namespace}" doris_admin "${admin_pw}" || return 1
+   echo "Creating the Doris hive, iceberg, mysql, postgres, and oracle catalogs and the doris_rw role ..."
+   catalogs_sql="$(kubectl get configmap doris-catalogs -n "${namespace}" -o jsonpath='{.data.catalogs\.sql}')" || return 1
+   for db in mysql postgres oracle; do
+      db_pw="$(kubectl get secret hive-credentials -n "${namespace}" -o jsonpath="{.data.${db}-trino-password}" | base64 -d)"
+      catalogs_sql="${catalogs_sql//@${db^^}_TRINO_PASSWORD@/${db_pw}}"
+   done
+   printf '%s\n' "${catalogs_sql}" | dorisSql "${namespace}" doris_admin "${admin_pw}" || return 1
    for user in $(dorisUsers); do
       user_pw="$(kubectl get secret hive-credentials -n "${namespace}" -o jsonpath="{.data.doris-user-${user}-password}" | base64 -d)"
       users_sql="${users_sql}CREATE USER IF NOT EXISTS '${user}'@'%' IDENTIFIED BY '${user_pw}';
