@@ -48,6 +48,23 @@ spec:
               value: WAREHOUSE.LAB
             - name: INTERVAL_SECONDS
               value: "300"
+            - name: CANARY_INTERVAL_SECONDS
+              value: "60"
+            # Basic-auth login for the page (hiveCtl.sh creates the key: ./hiveCtl.sh get passwd warehouse lab-health).
+            - name: LAB_HEALTH_USER
+              value: admin
+            - name: LAB_HEALTH_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: hive-credentials
+                  key: lab-health-password
+            # Doris canary logs in as root (the per-user Doris accounts can't read every catalog).
+            - name: DORIS_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: hive-credentials
+                  key: doris-root-password
+                  optional: true
           ports:
             - name: http
               containerPort: 8080

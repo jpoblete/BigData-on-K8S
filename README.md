@@ -54,7 +54,7 @@ HDFS, so every engine sees the same tables, and each has an editor in Hue. Spark
 - **Replacing Sqoop and Oozie:** database ↔ lake copies with Trino, Spark JDBC, or Doris JDBC catalogs, all verified. [Details](docs/warehouse-profile.md#replacing-sqoop-and-oozie)
 - **Hue features beyond the editors:** what works in this Hue 4.12 build, what doesn't, and why. [Hue guide](docs/hue.md)
 - **One storage class, `bigdata-storage` (Retain), for every PVC:** network block storage (EBS, ...) when the cluster has it, with small starting sizes and `hiveCtl grow`; local-path otherwise. [Storage class](docs/operations.md#storage-class)
-- **Supervisor pod (`lab-health`)** checks pods, keytabs, HDFS, disks, and logs on one page. [Lab health](docs/lab-health.md) · Oracle keeps a day of RMAN backups. [Oracle backups](docs/trino-database-catalogs.md#oracle-archive-logs-and-backups)
+- **Supervisor pod (`lab-health`)** checks pods, keytabs, HDFS, disks, and logs, runs a test query per engine every minute, and links every web UI, on one password-protected page. [Lab health](docs/lab-health.md) · Oracle keeps a day of RMAN backups. [Oracle backups](docs/trino-database-catalogs.md#oracle-archive-logs-and-backups)
 
 Full notes per engine: [What's New (November 2026)](docs/whats-new-2026-11.md).
 

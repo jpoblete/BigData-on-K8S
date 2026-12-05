@@ -870,6 +870,17 @@ function ensureHueSecrets(){
    kubectl patch secret hive-credentials -n "${namespace}" --type merge \
       -p "{\"stringData\":{\"hue-mysql-password\":\"${hue_mysql_password}\",\"hue-secret-key\":\"${hue_secret_key}\"}}" >/dev/null
 }
+# Basic-auth password for the lab-health page (user admin).
+function ensureLabHealthSecret(){
+   local namespace="$1"
+   local existing=""
+
+   ensureSecrets "${namespace}" || return 1
+   existing="$(kubectl get secret hive-credentials -n "${namespace}" -o jsonpath='{.data.lab-health-password}' 2>/dev/null)" || return 1
+   [ -n "${existing}" ] && return 0
+   kubectl patch secret hive-credentials -n "${namespace}" --type merge \
+      -p "{\"stringData\":{\"lab-health-password\":\"$(generatePassword)\"}}" >/dev/null
+}
 # Ranger Admin DB + UI passwords (secure profile, opt-in component).
 function ensureRangerSecrets(){
    local namespace="$1"
@@ -1385,6 +1396,9 @@ function startOverlay(){
          if profileHasHue "${namespace}" && [ "${service}" = "hue" ]; then
             ensureHueSecrets "${namespace}" || return 1
          fi
+         if [ "${service}" = "lab-health" ]; then
+            ensureLabHealthSecret "${namespace}" || return 1
+         fi
          if { [ "${namespace}" = "secure" ] || [ "${namespace}" = "warehouse" ]; } && [ "${service}" = "ranger" ]; then
             ensureRangerSecrets "${namespace}" || return 1
             if [ "${HIVECTL_RANGER_REINIT:-0}" = "1" ]; then
@@ -1430,6 +1444,9 @@ function startOverlay(){
             fi
             if profileHasHue "${namespace}" && [ "${service}" = "hue" ]; then
                ensureHueSecrets "${namespace}" || return 1
+            fi
+            if [ "${service}" = "lab-health" ]; then
+               ensureLabHealthSecret "${namespace}" || return 1
             fi
             if { [ "${namespace}" = "secure" ] || [ "${namespace}" = "warehouse" ]; } && [ "${service}" = "ranger" ]; then
                ensureRangerSecrets "${namespace}" || return 1
@@ -4217,6 +4234,7 @@ function passwdSecretKeyForAlias(){
       admin) echo "admin-password" ;;
       doris-root) echo "doris-root-password" ;;
       doris-admin) echo "doris-admin-password" ;;
+      lab-health) echo "lab-health-password" ;;
       doris-user-*) echo "${1}-password" ;;
       *) return 1 ;;
    esac
@@ -4228,7 +4246,7 @@ function passwdAliasesForOverlay(){
       secure|warehouse)
          echo "mysql-root hive-mysql hue-admin hue-mysql hue-secret-key ranger-admin ranger-db krb5-master krb5-kadmin root hive hadoop beeline admin"
          if [ "${overlay}" = "warehouse" ]; then
-            echo "doris-root doris-admin $(dorisUsers | sed 's/[^ ]*/doris-user-&/g')"
+            echo "doris-root doris-admin lab-health $(dorisUsers | sed 's/[^ ]*/doris-user-&/g')"
          fi
          ;;
       standalone|llap|mini)
@@ -4269,6 +4287,7 @@ hive hive-password Lab Hive service / JDBC material
 hadoop hadoop-password Lab Hadoop service material
 beeline beeline-password Beeline JDBC (often same as hive at create)
 admin admin-password Lab admin slot (not the Hue or Ranger UI login)
+lab-health lab-health-password lab-health status page user admin (warehouse)
 EOF
       echo ""
       echo "Profiles:"

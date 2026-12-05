@@ -2,12 +2,17 @@
 # Author: j.martinez.poblete@gmail.com
 """Lab health supervisor: report-only checks for the warehouse namespace, served on :8080.
 
-/            HTML summary
-/api/status  JSON of the last run
+/            HTML summary: canary queries, service links, checks
+/api/status  JSON of the last run and the canary history
 /logs        ?pod=&container=&tail=200&since=1h  (plain text from kubectl logs)
 /logs/bundle ?since=1h  (tar.gz with every container's logs)
+/healthz     unauthenticated readiness probe
+
+Every page except /healthz needs HTTP basic auth (LAB_HEALTH_USER / LAB_HEALTH_PASSWORD). Plain HTTP: the
+password is only base64-encoded on the wire.
 """
-import base64, datetime as dt, html, io, json, os, re, socket, struct, subprocess, tarfile, threading, time
+import base64, collections, datetime as dt, hmac, html, io, json, os, re, socket, struct, subprocess, tarfile
+import threading, time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -45,7 +50,35 @@ LOG_PATTERNS = {
 DISK_WARN, DISK_CRIT = 80, 90
 SKIP_LOG_PODS = re.compile(r"-exec-\d+$|^lab-health-")  # short-lived Spark executors, and this pod during rollouts
 
+AUTH_USER = os.environ.get("LAB_HEALTH_USER", "admin")
+AUTH_PASSWORD = os.environ.get("LAB_HEALTH_PASSWORD", "")
+CANARY_INTERVAL = int(os.environ.get("CANARY_INTERVAL_SECONDS", "60"))
+CANARY_SLOW_MS = int(os.environ.get("CANARY_SLOW_MS", "20000"))
+DORIS_ROOT_PASSWORD = os.environ.get("DORIS_ROOT_PASSWORD", "")
+CANARY_TABLE = "default.lab_canary"  # 3 rows, created by the first Hive canary run
+HIVE_URLS = {
+    # Hive through ZooKeeper discovery ($BEELINE_URL in the HiveServer2 pod), Impala and the Spark Thrift Server
+    # with the principals Hue uses. All three speak the HiveServer2 protocol, so one Beeline tests them.
+    "Hive": "$BEELINE_URL",
+    "Impala": "jdbc:hive2://%s:21050/default;principal=impala/%s@%s" % (SVC("impala"), SVC("impala"), REALM),
+    "Spark SQL": "jdbc:hive2://spark-thrift-0.%s:10000/default;principal=hive/spark-thrift-0.%s@%s"
+                 % (SVC("spark-headless"), SVC("spark-headless"), REALM),
+}
+TRINO_CANARIES = [
+    ("Trino: hive", "SELECT count(*) FROM hive.%s" % CANARY_TABLE, 3),
+    ("Trino: MySQL", "SELECT count(*) FROM mysql.bigdata.sample_customers", 3),
+    ("Trino: PostgreSQL", "SELECT count(*) FROM postgres.bigdata.sample_customers", 3),
+    ("Trino: Oracle", "SELECT count(*) FROM oracle.bigdata.sample_customers", 3),
+    ("Trino: Cassandra", "SELECT count(*) FROM cassandra.system_schema.keyspaces", None),
+]
+CANARY_ORDER = list(HIVE_URLS) + [c[0] for c in TRINO_CANARIES] + ["Doris: hive"]
+# Web UIs reachable through NodePorts, by Service and port name; anything else HTTP-looking is listed by name.
+UI_NAMES = {("hue", "http"): "Hue", ("trino", "http"): "Trino", ("ranger", "http"): "Ranger",
+            ("hadoop-namenode-ui", "http"): "HDFS NameNode", ("spark-history", "http"): "Spark History",
+            ("hiveserver2", "webui"): "HiveServer2", ("llapdaemon", "web"): "LLAP daemon"}
+
 state = {"started": None, "finished": None, "checks": [], "running": False}
+canaries = collections.OrderedDict((n, collections.deque(maxlen=60)) for n in CANARY_ORDER)
 lock = threading.Lock()
 
 
@@ -292,24 +325,174 @@ def loop():
         time.sleep(INTERVAL)
 
 
+def record(name, ok, ms, detail):
+    with lock:
+        canaries[name].append({"at": now().isoformat(), "ok": ok, "ms": ms, "detail": detail[:300]})
+
+
+def beeline_canaries(setup):
+    """Run the HiveServer2-protocol canaries in one exec on hiveserver2-0, as hive (host keytab)."""
+    sql = "SELECT count(*) FROM %s" % CANARY_TABLE
+    lines = ["export KRB5CCNAME=/tmp/krb5cc_labhealth",
+             'kinit -kt /home/hive/host-service.keytab "hive/$(hostname -f)@%s" || exit 9' % REALM,
+             'bl(){ script -qec "beeline -u \\"$1\\" --silent=true --outputformat=csv2 --showHeader=false -e \\"$2\\"" '
+             '/dev/null </dev/null 2>&1 | tr -d "\\r" | grep -v "^$" | tail -4; }']
+    if setup:
+        lines += ['bl "$BEELINE_URL" "CREATE EXTERNAL TABLE IF NOT EXISTS %s (id INT) STORED AS PARQUET" >/dev/null'
+                  % CANARY_TABLE,
+                  'n=$(bl "$BEELINE_URL" "%s" | grep -E "^[0-9]+$" | tail -1)' % sql,
+                  '[ "$n" = "0" ] && bl "$BEELINE_URL" "INSERT INTO %s VALUES (1),(2),(3)" >/dev/null' % CANARY_TABLE,
+                  'bl "%s" "INVALIDATE METADATA %s" >/dev/null' % (HIVE_URLS["Impala"], CANARY_TABLE)]
+    for name, url in HIVE_URLS.items():
+        lines += ['s=$(date +%s%3N); out=$(bl "' + url + '" "' + sql + '"); e=$(date +%s%3N)',
+                  'echo "@@' + name + '|$((e - s))"; echo "$out"']
+    rc, out, err = sh(["kubectl", "-n", NS, "exec", "-i", "hiveserver2-0", "--", "bash", "-s"],
+                      timeout=CANARY_INTERVAL * 3, stdin="\n".join(lines) + "\n")
+    if rc == 9 or "@@" not in out:
+        for name in HIVE_URLS:
+            record(name, False, 0, "kinit or exec on hiveserver2-0 failed: " + (err or out).strip()[-200:])
+        return
+    for block in out.split("@@")[1:]:
+        head, _, body = block.partition("\n")
+        name, ms = head.split("|")
+        nums = [l for l in body.splitlines() if re.fullmatch(r"\d+", l.strip())]
+        ok = bool(nums) and nums[-1].strip() == "3"
+        record(name, ok, int(ms), ("%s rows" % nums[-1].strip()) if nums else body.strip()[-250:] or "no output")
+
+
+def trino(sql, timeout=30):
+    req = urllib.request.Request("http://%s:8080/v1/statement" % SVC("trino"), data=sql.encode(),
+                                 headers={"X-Trino-User": "lab-health"})
+    resp, rows, deadline = json.load(urllib.request.urlopen(req, timeout=timeout)), [], time.time() + timeout
+    while True:
+        if resp.get("error"):
+            raise RuntimeError(resp["error"].get("message", "error")[:250])
+        rows += resp.get("data", [])
+        if not resp.get("nextUri") or time.time() > deadline:
+            return rows
+        time.sleep(0.1)
+        resp = json.load(urllib.request.urlopen(resp["nextUri"], timeout=timeout))
+
+
+def trino_canaries():
+    for name, sql, expect in TRINO_CANARIES:
+        t = time.time()
+        try:
+            n = trino(sql)[0][0]
+            record(name, n == expect if expect is not None else n > 0, int((time.time() - t) * 1000), "%s rows" % n)
+        except Exception as e:
+            record(name, False, int((time.time() - t) * 1000), str(e))
+
+
+def doris_canary():
+    if not DORIS_ROOT_PASSWORD:
+        return record("Doris: hive", False, 0, "DORIS_ROOT_PASSWORD not set")
+    db, table = CANARY_TABLE.split(".")
+    sql = "SELECT count(*) FROM hive.`%s`.%s" % (db, table)  # `default` is reserved in Doris
+    for attempt in (1, 2):
+        t = time.time()
+        rc, out, err = kubectl("exec", "doris-fe-0", "--", "env", "MYSQL_PWD=" + DORIS_ROOT_PASSWORD, "mysql",
+                               "-h127.0.0.1", "-P9030", "-uroot", "-N", "-e", sql, timeout=60)
+        ms = int((time.time() - t) * 1000)
+        if rc == 0:
+            n = out.strip().splitlines()[-1].strip() if out.strip() else "?"
+            return record("Doris: hive", n == "3", ms, "%s rows" % n)
+        if attempt == 1 and "lab_canary" in err:  # table created after Doris cached the database's table list
+            kubectl("exec", "doris-fe-0", "--", "env", "MYSQL_PWD=" + DORIS_ROOT_PASSWORD, "mysql", "-h127.0.0.1",
+                    "-P9030", "-uroot", "-e", "REFRESH DATABASE hive.`%s`" % db, timeout=60)
+            continue
+        return record("Doris: hive", False, ms, err.strip()[-250:])
+
+
+def canary_loop():
+    setup = True
+    while True:
+        started = time.time()
+        for fn, args in ((beeline_canaries, (setup,)), (trino_canaries, ()), (doris_canary, ())):
+            try:
+                fn(*args)
+            except Exception as e:
+                print("canary %s failed: %r" % (fn.__name__, e), flush=True)
+        with lock:
+            setup = not canaries["Hive"] or not canaries["Hive"][-1]["ok"]
+        time.sleep(max(5, CANARY_INTERVAL - (time.time() - started)))
+
+
+def service_links(host):
+    links = []
+    try:
+        for s in kjson("get", "svc")["items"]:
+            if s["spec"].get("type") != "NodePort" or s["metadata"]["name"] == "lab-health":
+                continue
+            ports = s["spec"]["ports"]
+            names = {p.get("name") for p in ports}
+            # "http" next to a dedicated UI port is a protocol transport (HiveServer2 Thrift over HTTP), not a page.
+            ui_ports = ("webui", "web", "ui") if names & {"webui", "web", "ui"} else ("http",)
+            for p in ports:
+                key = (s["metadata"]["name"], p.get("name", ""))
+                if key in UI_NAMES or (p.get("name") in ui_ports and p.get("nodePort")):
+                    links.append((UI_NAMES.get(key, "%s (%s)" % key), "http://%s:%d/" % (host, p["nodePort"])))
+    except Exception as e:
+        links.append(("services unavailable: %s" % str(e)[:80], ""))
+    return sorted(links)
+
+
 COLORS = {"ok": "#2e7d32", "warn": "#ef6c00", "crit": "#c62828"}
 
 
-def render():
+def canary_status(hist):
+    if not hist:
+        return "pending"
+    last = hist[-1]
+    return "crit" if not last["ok"] else "warn" if last["ms"] > CANARY_SLOW_MS else "ok"
+
+
+def render(host):
     with lock:
         s = json.loads(json.dumps(state))
+        cans = {n: list(h) for n, h in canaries.items()}
+    e = html.escape
+    counts = collections.Counter(r["status"] for r in s["checks"])
+    can_states = collections.Counter(canary_status(h) for h in cans.values())
+    tiles = "".join(
+        "<div class='tile' style='border-color:%s'><b style='color:%s'>%d</b><br>%s</div>" % (COLORS[k], COLORS[k], n, label)
+        for k, n, label in (("crit", counts["crit"] + can_states["crit"], "critical"),
+                            ("warn", counts["warn"] + can_states["warn"], "warnings"),
+                            ("ok", counts["ok"] + can_states["ok"], "ok")))
+    can_rows = ""
+    for name, hist in cans.items():
+        st = canary_status(hist)
+        last = hist[-1] if hist else {"ms": 0, "detail": "first run in progress", "at": ""}
+        strip = "".join("<span class='cell' title='%s %s' style='background:%s'></span>" % (
+            e(h["at"][11:19]), e(h["detail"]), COLORS["ok"] if h["ok"] else COLORS["crit"]) for h in hist)
+        avail = "%d/%d" % (sum(h["ok"] for h in hist), len(hist)) if hist else "-"
+        can_rows += ("<tr><td>%s</td><td style='color:%s;font-weight:bold'>%s</td><td>%s</td><td>%s</td>"
+                     "<td>%s</td><td class='strip'>%s</td></tr>" % (
+                         e(name), COLORS.get(st, "#777"), st.upper(), "%.1f s" % (last["ms"] / 1000.0) if hist else "",
+                         avail, e(last["detail"]), strip))
+    links = "".join("<a class='link' href='%s' target='_blank'>%s</a>" % (e(u), e(n)) if u else
+                    "<span>%s</span>" % e(n) for n, u in service_links(host))
     rows = "".join(
         "<tr><td>%s</td><td>%s</td><td style='color:%s;font-weight:bold'>%s</td><td>%s</td></tr>" % (
-            html.escape(r["group"]), html.escape(r["name"]), COLORS[r["status"]], r["status"].upper(),
-            html.escape(r["detail"]))
+            e(r["group"]), e(r["name"]), COLORS[r["status"]], r["status"].upper(), e(r["detail"]))
         for r in sorted(s["checks"], key=lambda r: ({"crit": 0, "warn": 1, "ok": 2}[r["status"]], r["group"], r["name"])))
-    return ("<html><head><title>lab-health %s</title><meta http-equiv='refresh' content='60'>"
-            "<style>body{font-family:sans-serif;margin:2em}td,th{padding:4px 10px;border-bottom:1px solid #ddd;"
-            "text-align:left;vertical-align:top}</style></head><body><h2>lab-health: %s</h2>"
-            "<p>Last run %s (every %ds). <a href='/api/status'>JSON</a> · <a href='/logs/bundle?since=1h'>"
-            "all logs, last hour (tar.gz)</a> · logs for one pod: <code>/logs?pod=hue-0&amp;tail=200</code></p>"
+    return ("<html><head><title>lab-health %s</title><meta http-equiv='refresh' content='30'><style>"
+            "body{font-family:sans-serif;margin:2em;color:#222}h3{margin-top:1.6em}"
+            "td,th{padding:4px 10px;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}"
+            ".tile{display:inline-block;border:2px solid;border-radius:8px;padding:8px 18px;margin-right:10px;"
+            "text-align:center}.tile b{font-size:1.8em}.cell{display:inline-block;width:6px;height:14px;"
+            "margin-right:1px}.strip{white-space:nowrap}.link{display:inline-block;margin:0 10px 8px 0;"
+            "padding:6px 12px;border:1px solid #1565c0;border-radius:6px;color:#1565c0;text-decoration:none}"
+            "</style></head><body><h2>lab-health: %s</h2><div>%s</div>"
+            "<h3>Service web UIs</h3><div>%s</div>"
+            "<h3>Canary queries (every %ds; last hour)</h3><table><tr><th>Engine</th><th>Status</th>"
+            "<th>Latency</th><th>OK</th><th>Last result</th><th>History</th></tr>%s</table>"
+            "<h3>Checks (every %ds; last run %s)</h3><p><a href='/api/status'>JSON</a> · "
+            "<a href='/logs/bundle?since=1h'>all logs, last hour (tar.gz)</a> · logs for one pod: "
+            "<code>/logs?pod=hue-0&amp;tail=200</code></p>"
             "<table><tr><th>Group</th><th>Check</th><th>Status</th><th>Detail</th></tr>%s</table></body></html>"
-            % (NS, NS, s["finished"] or "pending", INTERVAL, rows or "<tr><td colspan=4>first run in progress</td></tr>"))
+            % (NS, NS, tiles, links, CANARY_INTERVAL, can_rows, INTERVAL, s["finished"] or "pending",
+               rows or "<tr><td colspan=4>first run in progress</td></tr>"))
 
 
 def log_bundle(since):
@@ -335,17 +518,34 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def authorized(self):
+        if not AUTH_PASSWORD:
+            return False
+        h = self.headers.get("Authorization", "")
+        if not h.startswith("Basic "):
+            return False
+        try:
+            user, _, pw = base64.b64decode(h[6:]).decode().partition(":")
+        except Exception:
+            return False
+        return hmac.compare_digest(user, AUTH_USER) and hmac.compare_digest(pw, AUTH_PASSWORD)
+
     def do_GET(self):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         valid = lambda v, rx: v if re.fullmatch(rx, v or "") else None
-        if u.path == "/":
-            return self.send(200, render(), "text/html; charset=utf-8")
-        if u.path == "/api/status":
-            with lock:
-                return self.send(200, json.dumps(state, indent=1), "application/json")
         if u.path == "/healthz":
             return self.send(200, "ok")
+        if not self.authorized():
+            return self.send(401, "authentication required" if AUTH_PASSWORD else "LAB_HEALTH_PASSWORD is not set",
+                             extra={"WWW-Authenticate": 'Basic realm="lab-health"'})
+        if u.path == "/":
+            host = (self.headers.get("Host") or "localhost").rsplit(":", 1)[0]
+            return self.send(200, render(host), "text/html; charset=utf-8")
+        if u.path == "/api/status":
+            with lock:
+                return self.send(200, json.dumps(dict(state, canaries={n: list(h) for n, h in canaries.items()}),
+                                                 indent=1), "application/json")
         if u.path == "/logs":
             pod = valid(q.get("pod"), r"[a-z0-9][a-z0-9.\-]{0,252}")
             if not pod:
@@ -369,4 +569,5 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     threading.Thread(target=loop, daemon=True).start()
+    threading.Thread(target=canary_loop, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()

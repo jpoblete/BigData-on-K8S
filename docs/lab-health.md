@@ -4,11 +4,17 @@
 > Author: j.martinez.poblete@gmail.com
 
 A small Deployment (`lab-health`, `python:3.12-slim` plus `kubectl`) that checks the `warehouse` namespace every
-5 minutes and reports. It never restarts anything.
+5 minutes, runs test queries every minute, and reports. It never restarts anything.
 
 - **Page:** NodePort `30891` (`http://<node-ip>:30891/`, or `http://<bastion-ip>:30891/` through the bastion's
   HAProxy NodePort range), or `kubectl port-forward svc/lab-health -n warehouse 8892:8080`.
-- **JSON:** `/api/status`. **Pod logs:** `/logs?pod=hue-0&tail=200` (optional `container=`, `since=1h`).
+- **Login:** HTTP basic auth, user `admin`, password from `./hiveCtl.sh get passwd warehouse lab-health` (key
+  `lab-health-password` in Secret `hive-credentials`, generated when lab-health starts). Plain HTTP: the password
+  crosses the network unencrypted, so treat it as a lab-only screen, not access control. `/healthz` stays open.
+- **Layout:** status tiles, links to every NodePort web UI (Hue, Trino, Ranger, HDFS NameNode, Spark History,
+  HiveServer2, LLAP; found from the Services, so new ones show up by themselves), the test queries with a history
+  strip of the last hour, then the checks. Refreshes every 30 s.
+- **JSON:** `/api/status` (checks plus test query history). **Pod logs:** `/logs?pod=hue-0&tail=200` (optional `container=`, `since=1h`).
   **All logs:** `/logs/bundle?since=1h` downloads a tar.gz with every container's logs.
 - **Problems** also go to the pod log: `kubectl logs deploy/lab-health -n warehouse`.
 - **Start/stop:** `./hiveCtl.sh start|stop warehouse lab-health` (also started with the full profile).
@@ -36,10 +42,25 @@ Log patterns, from problems already seen on this lab:
 
 Add patterns in `LOG_PATTERNS` and endpoints in `TCP_CHECKS`/`HTTP_CHECKS` in `overlays/warehouse/lab-health/health.py`.
 
+## Test queries
+
+Every minute (`CANARY_INTERVAL_SECONDS`), one count per engine; red on error, orange over 20 s:
+
+| Name | Query |
+|------|-------|
+| Hive, Impala, Spark SQL | `SELECT count(*) FROM default.lab_canary` through Beeline in `hiveserver2-0` (Kerberos, one exec for all three) |
+| Trino: hive, MySQL, PostgreSQL, Oracle | `default.lab_canary`, and `bigdata.sample_customers` in each database catalog (expects 3) |
+| Trino: Cassandra | `system_schema.keyspaces` (expects at least one row) |
+| Doris: hive | `` hive.`default`.lab_canary `` as Doris `root` (runs `REFRESH DATABASE` once if the table is new to Doris) |
+
+`default.lab_canary` is an external Parquet table with three rows. lab-health creates it on start if it's missing
+and leaves it in place.
+
 ## Permissions
 
-Role `lab-health`: read pods, logs, PVCs, and events; `pods/exec` (for `kadmin.local` on `krb5kdc-0`, `hdfs dfsadmin`
-on `hadoop-namenode-0`, and `df`); and `get` on the two keytab Secrets only. `pods/exec` is broad (it can run anything
+Role `lab-health`: read pods, logs, PVCs, events, and Services; `pods/exec` (for `kadmin.local` on `krb5kdc-0`,
+`hdfs dfsadmin` on `hadoop-namenode-0`, `df`, Beeline on `hiveserver2-0`, and `mysql` on `doris-fe-0`); and `get`
+on the two keytab Secrets only. The page and Doris root passwords arrive as environment variables. `pods/exec` is broad (it can run anything
 in any pod of the namespace), which is acceptable for a lab, not for production.
 
 ## Stable NameNode address
