@@ -204,6 +204,15 @@ Engine and catalogs:
   - Properties follow Trino 435, not the Trino the lab runs: there is no `cassandra.security`; set
     `trino.cassandra.username` and `trino.cassandra.password` directly.
   - Deploying it needs the plugin and keystores baked into the Doris images or mounted on every FE and BE.
+- **Recommended Cassandra path.** Only Cassandra needs this; Hive, Iceberg, MySQL, Postgres, and Oracle are native
+  Doris catalogs. In order of practicality:
+  1. Materialize in Iceberg with Trino (`CREATE TABLE ... AS SELECT`, then a scheduled `INSERT` or `MERGE`). No
+     Doris changes, portable to any cluster, and Trino converts `uuid`. Data is as fresh as the last refresh.
+  2. Custom Doris images (`FROM apache/doris:fe-4.1.5` / `be-4.1.5`) with `trino-cassandra-435` in `connectors/`,
+     and the `trino-cassandra-tls` keystores mounted from the secret. Live reads, but rebuild on every Doris upgrade,
+     no `uuid` columns, and tied to the Trino 435 plugin.
+  3. Download the plugin at pod start (init container). No custom images, but depends on the Doris operator
+     supporting extra init containers and mounts (not verified).
 
 - **Iceberg goes through the metastore, not the REST catalog.** The Iceberg REST catalog (`:9001`) cannot read
   Kerberized HDFS from Doris 4.1.5. The metastore route reads and writes the same tables Spark, Trino, and Impala
