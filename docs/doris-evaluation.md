@@ -16,6 +16,8 @@ Keep it next to `warehouse-profile.md` and `trino-iceberg-runbook.md`.
 | `hive` catalog (Kerberized HMS + HDFS HA) | Working: `hive.demo.clickstream` returns 56,000 rows |
 | `iceberg` catalog (through the metastore, like Trino) | Working: `default.iceberg_orc_3_1` 1,000 rows, `spark_lab.orders` 100,000 rows |
 | Iceberg tables through the `hive` catalog | Working: `hive.default.iceberg_orc_3_1` 1,000 rows |
+| `mysql`, `postgres`, `oracle` JDBC catalogs (Trino's database users, drivers from Maven Central) | Working: each lists its databases (`bigdata`) |
+| Cassandra | No native catalog; Trino connector catalog tested, not deployed (see Limitations) |
 | Hue editor (Doris, MySQL protocol), one Doris account per user | Working |
 | Writes: Doris, Hive (`hive.doris_lab`), and Iceberg (`iceberg.doris_lab`) tables | Working; Trino reads back the Hive and Iceberg rows Doris wrote |
 
@@ -97,6 +99,9 @@ Passwords: `./hiveCtl.sh get passwd warehouse <alias>`. Add users with
 - `hive`: the same. `CREATE DATABASE`, `CREATE TABLE ... ENGINE=hive`, `INSERT INTO`, `INSERT OVERWRITE`.
 - `iceberg`: the same. `CREATE TABLE`, `INSERT INTO` (Iceberg format v2 by default), for example
   `iceberg.doris_lab.events_by_device`.
+- `mysql`, `postgres`, `oracle`: SELECT and SHOW VIEW only. The catalogs log in as the databases' `trino` user;
+  hiveCtl fills in `@<DB>_TRINO_PASSWORD@` in `catalogs.sql` from `hive-credentials` (`<db>-trino-password`).
+  Writes back to a database (`INSERT INTO postgres.bigdata.<table>`) need `doris_admin`.
 
 Hive and Iceberg writes, what to know:
 

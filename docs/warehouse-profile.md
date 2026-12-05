@@ -260,7 +260,9 @@ Spark caps partitions at `upperBound - lowerBound`, so the 3-row test ran 2 part
 
 #### Doris JDBC catalogs
 
-Verified 2026-12-03; the catalogs were dropped afterwards. Doris downloads the driver from `driver_url`:
+Doris now has permanent `mysql`, `postgres`, and `oracle` catalogs (`overlays/warehouse/doris/catalogs.sql`, see
+[doris-evaluation.md](doris-evaluation.md)). The example below is the 2026-12-03 test. Doris downloads the driver
+from `driver_url`, so the Doris pods need internet access:
 
 ```sql
 CREATE CATALOG pg PROPERTIES (
