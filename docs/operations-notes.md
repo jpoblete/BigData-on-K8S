@@ -126,3 +126,18 @@ Problems found and fixed during the run:
 - **Impala** (`overlays/warehouse/impala`, see [warehouse-profile.md](warehouse-profile.md#impala)) is deployed on the live cluster (2026-11-20): all daemons Ready, one impalad per DataNode node, Kerberos to HMS and from Hue working, Hue's Impala editor queries Hive tables: `INSERT`/`SELECT` on a Parquet table and `SELECT` on `iceberg_orc_3_1` (1,000 rows, same as Trino). Two fixes were needed against the Hive 4 metastore: `hive.metastore.dml.events=true` (catalogd refuses to start without it) and the patched `jpoblete73/impala:*-hive4` images. The upstream images are built against Cloudera Hive and reject tables whose metastore `accessType` is unset ("access type is: NONE"); Hive 4 leaves it unset because catalogd's table load sends no processor capabilities ("Skipping translation for processor with null" in the HMS log, file `/opt/hive/log/hivemetastore-<pod>.<fqdn>-*.log`). Hue also needed `impala` removed from `app_blacklist` and `use_sasl=true`. Adds ~14 GiB of requests (limits ~22 GiB). Backup/restore needs no change (no PVCs; StatefulSets are picked up generically). Hue reaches any coordinator through Service `impala` (shared principal, ClientIP affinity).
 
 - **Hue login** now comes from `hive-credentials.hue-admin-password` (`./hiveCtl.sh get passwd <profile> hue-admin`); the `hue-migrate` init container creates or updates Django user `admin` to match on every start. A password changed in the Hue UI is reset on the next restart; change it in the Secret and restart Hue instead (see the README, "Hue `admin` password"). Hive and Trino queries from the Hue editor were verified after the 2026-11-16 restore (Hive `iceberg_orc_3_1` = 10,400 rows; Trino `mysql.bigdata.sample_customers` = 3 rows).
+
+- **After the December 2026 clean redeploy** (first one with `bigdata-storage`, the lab-health test queries, and
+  the one-time password list), check:
+  - `kubectl get sc bigdata-storage` shows `Retain`, and every PVC is bound to it (`kubectl get pvc -A`).
+  - The `start` output listed the passwords once; a second `start` doesn't repeat them.
+  - lab-health pages on `30891` (`warehouse`) and `30892` (`secure`) ask for a login, show web UI links, and
+    the test queries turn green within a few minutes (`default.lab_canary` is recreated on the first round).
+  - Oracle's RMAN loop writes `/opt/oracle/oradata/backup/backup.log` and the first daily backup completes.
+  - Delete the old class once nothing uses it: `kubectl delete sc hive-on-k8s-local-path`.
+- **Hue importer** is not verified in the browser. Through the API only the `CREATE TABLE` step runs; the
+  browser sends the `LOAD DATA` step. [Hue](hue.md)
+- **Hive CBO bug** [HIVE-30312](https://issues.apache.org/jira/browse/HIVE-30312): `GROUP BY` on a column at
+  index 2 or later with `LIMIT` and no `ORDER BY` fails in Hue's dashboard widgets. Workaround in [Hue](hue.md).
+- **hiveCtl REST API** (future): run `hiveCtl.sh` remotely. It needs real authentication and TLS, since hiveCtl
+  has cluster-admin rights; for that reason the plain-HTTP lab-health page has no hiveCtl access.

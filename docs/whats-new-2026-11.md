@@ -70,9 +70,12 @@ Details: [Spark and Iceberg runbook](spark-iceberg.md). Where each engine's quer
   to any node, start small (most 5Gi), and grow in place with `./hiveCtl.sh grow <profile> <pvc> <size>`.
   Without block storage (Docker Desktop, kind) it uses local-path, where sizes aren't enforced.
   `cleanup` removes the block-storage disks it discards. [Storage class](operations.md#storage-class)
-- **Supervisor pod `lab-health`** (`warehouse`): pods, endpoints, keytab versions against the KDC, HDFS, disks,
-  and log patterns every 5 minutes, on one page at NodePort `30891`, with log retrieval and bundles.
-  Local-path volumes report their own size, not the node disk's. [Lab health](lab-health.md)
+- **Supervisor pod `lab-health`** (`warehouse` on NodePort `30891`, `secure` on `30892`): pods, endpoints, keytab
+  versions against the KDC, HDFS, disks, and log patterns every 5 minutes; a count query per engine every minute
+  (Hive, Impala, Spark SQL, Trino catalogs, Doris); links to every web UI; log retrieval and bundles. Basic auth
+  (user `admin`, `./hiveCtl.sh get passwd <profile> lab-health`) over plain HTTP. [Lab health](lab-health.md)
+- **Passwords printed once:** the first successful `./hiveCtl.sh start` in a namespace prints all its passwords
+  for the admin to save. [Operations](operations.md)
 - **Oracle:** archived redo used to fill its volume (~0.6 GB/day while idle). It now keeps a compressed daily
   RMAN backup and one day of archived logs. [Oracle backups](trino-database-catalogs.md#oracle-archive-logs-and-backups)
 - **Stable NameNode address:** HDFS clients use the ClusterIP Service `hadoop-namenode`, so a NameNode pod
