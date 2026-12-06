@@ -1207,7 +1207,7 @@ function stopSecureHadoop(){
    for app in hadoop-datanode hadoop-namenode; do
       resources="$(kubectlNames sts,deploy,pods,cm,svc -n "${namespace}" --selector="app=${app}")" || return 1
       for resource in ${resources}; do
-         kubectl delete "${resource}" -n "${namespace}" --wait=false || return 1
+         kubectl delete "${resource}" -n "${namespace}" --wait=false --ignore-not-found || return 1
       done
       waitForStopped "${namespace}" "${app}"
    done
@@ -1567,7 +1567,7 @@ function stopOverlay(){
    resources="$(kubectlNames sts,deploy,pods,cm,svc -n "${namespace}" --selector="app=${service}")" || return 1
    # Not forced: each pod gets its termination grace period to shut its services down cleanly
    for resource in ${resources}; do
-      kubectl delete "${resource}" -n "${namespace}" --wait=false || return 1
+      kubectl delete "${resource}" -n "${namespace}" --wait=false --ignore-not-found || return 1
    done
    waitForStopped "${namespace}" "${service}"
 }
