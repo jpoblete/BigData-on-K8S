@@ -3432,8 +3432,8 @@ Typical PVCs:
   - pvc-logs
   - mysql-mysql-0 (Hue DB when Hue is enabled)
 
-Cleanup removes every PVC in the namespace, every PV bound to it, and
-/var/local-path-provisioner/pvc-*_${namespace}_* on Kind nodes (same as secure).
+Cleanup removes every PVC in the namespace and every PV bound to it.
+Block-storage (CSI) volumes are deleted with their PVs; local-path data is wiped from the nodes.
 
 If these PVCs/PVs are cleared, standalone Derby metastore, warehouse, and logs can be lost.
 EOF
@@ -3536,6 +3536,7 @@ function cleanupLocalPathDirsWithPods(){
    local node=""
    local pod=""
 
+   kubectl get namespace local-path-storage >/dev/null 2>&1 || return 0
    base="$(kubectl get configmap local-path-config -n local-path-storage -o jsonpath='{.data.config\.json}' 2>/dev/null \
       | python3 -c 'import json, sys
 try:
@@ -3625,7 +3626,7 @@ function cleanupLocalPathProvisionerDirs(){
 # Typical PVC names per profile (cleanup also removes any other PVCs still in the namespace).
 function stackCleanupPvcsExpected(){
    case "${1:-}" in
-      secure)
+      secure|warehouse)
          echo "mysql-mysql-0 pvc-hdfs-nn datanode-data-hadoop-datanode-0 datanode-data-hadoop-datanode-1 datanode-data-hadoop-datanode-2 krb5kdc-data-krb5kdc-0"
          ;;
       mini|llap)
@@ -4219,8 +4220,8 @@ WARNING: cleanup will delete PVCs for namespace '${namespace}'.
 Typical PVCs for this profile:
 $(for pvc in ${expected_pvcs}; do echo "  - ${pvc}"; done)
 
-Cleanup removes every PVC still in the namespace and every PV bound to it
-(same as secure), then stale local-path data on Kind nodes.
+Cleanup removes every PVC still in the namespace and every PV bound to it.
+Block-storage (CSI) volumes are deleted with their PVs; local-path data is wiped from the nodes.
 $(if [ -n "${actual_pvcs// /}" ] && [ "${actual_pvcs}" != "${expected_pvcs}" ]; then
      echo "PVCs currently present: ${actual_pvcs}"
    fi)
