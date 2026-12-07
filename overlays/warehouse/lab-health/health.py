@@ -81,7 +81,8 @@ CANARY_SERVICE = dict({"Hive": "hiveserver2", "Impala": "impala", "Spark SQL": "
 # Web UIs reachable through NodePorts, by Service and port name; anything else HTTP-looking is listed by name.
 UI_NAMES = {("hue", "http"): "Hue", ("trino", "http"): "Trino", ("ranger", "http"): "Ranger",
             ("hadoop-namenode-ui", "http"): "HDFS NameNode", ("spark-history", "http"): "Spark History",
-            ("hiveserver2", "webui"): "HiveServer2", ("llapdaemon", "web"): "LLAP daemon"}
+            ("hiveserver2", "webui"): "HiveServer2", ("llapdaemon", "web"): "LLAP daemon",
+            ("doris-fe-service", "http-port"): "Doris"}
 
 state = {"started": None, "finished": None, "checks": [], "running": False}
 canaries = collections.OrderedDict((n, collections.deque(maxlen=60)) for n in CANARY_ORDER)

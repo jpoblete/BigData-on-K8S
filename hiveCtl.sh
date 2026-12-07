@@ -1049,6 +1049,10 @@ function overlayWebUiNodePort(){
          # Trino coordinator UI (NodePort 30080, served by the coordinator; reachable via the bastion)
          np="$(kubectl get svc trino -n "${namespace}" -o jsonpath='{.spec.ports[?(@.name=="http")].nodePort}' 2>/dev/null)"
          ;;
+      doris)
+         # Doris FE web UI (NodePort 30830)
+         np="$(kubectl get svc doris-fe-service -n "${namespace}" -o jsonpath='{.spec.ports[?(@.name=="http-port")].nodePort}' 2>/dev/null)"
+         ;;
       spark)
          # Spark History Server UI (secure 31180, warehouse 31181)
          np="$(kubectl get svc spark-history -n "${namespace}" -o jsonpath='{.spec.ports[?(@.name=="http")].nodePort}' 2>/dev/null)"

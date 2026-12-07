@@ -31,6 +31,12 @@ spec:
     configMapInfo:
       configMapName: doris-fe-conf
       resolveKey: fe.conf
+    # FE web UI (8030) on a fixed NodePort; the other FE ports get NodePorts assigned by Kubernetes.
+    service:
+      type: NodePort
+      servicePorts:
+        - targetPort: 8030
+          nodePort: 30830
     persistentVolumes:
       # FE refuses to start with less than 5Gi of metadata space.
       - mountPath: /opt/apache-doris/fe/doris-meta
