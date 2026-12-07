@@ -631,7 +631,7 @@ function ensureSparkHdfsDirs(){
    local namespace="$1"
 
    # shellcheck disable=SC2016
-   kubectl exec hadoop-namenode-0 -n "${namespace}" -- bash -c '
+   kubectl exec hadoop-namenode-0 -c hadoop-namenode -n "${namespace}" -- bash -c '
       export KRB5CCNAME=/tmp/krb5cc_spark_setup
       kinit -kt /home/hadoop/host-service.keytab "hdfs/$(hostname -f)@${KRB5_REALM}" || exit 1
       hdfs dfs -mkdir -p /spark-history /user/spark &&
@@ -813,7 +813,7 @@ function ensureDorisHdfsDirs(){
    local namespace="$1"
 
    # shellcheck disable=SC2016
-   kubectl exec hadoop-namenode-0 -n "${namespace}" -- bash -c '
+   kubectl exec hadoop-namenode-0 -c hadoop-namenode -n "${namespace}" -- bash -c '
       export KRB5CCNAME=/tmp/krb5cc_doris_setup
       kinit -kt /home/hadoop/host-service.keytab "hdfs/$(hostname -f)@${KRB5_REALM}" || exit 1
       hdfs dfs -mkdir -p /warehouse/tablespace/external/hive/doris_lab.db /user/doris &&
@@ -1087,6 +1087,13 @@ function banner(){
    [ "${right}" -gt 0 ] || right=0
    printf '%s%s%s\n' "$(printf '%*s' "${left}" '' | tr ' ' '=')" "${title}" "$(printf '%*s' "${right}" '' | tr ' ' '=')"
 }
+# Align tab-separated columns (last column left as is).
+function alignColumns(){
+   awk -F '\t' '{ row[NR] = $0; for (i = 1; i < NF; i++) if (length($i) > w[i]) w[i] = length($i) }
+      END { for (n = 1; n <= NR; n++) { k = split(row[n], f, "\t"); line = ""
+               for (i = 1; i < k; i++) line = line sprintf("%-" w[i] "s  ", f[i])
+               print line f[k] } }'
+}
 function maxLineWidth(){
    printf '%s\n' "$1" | awk '{ if (length($0) > m) m = length($0) } END { print m + 0 }'
 }
@@ -1098,15 +1105,21 @@ function overlayComponentState(){
    local desired=""
    local not_ready_pods=""
 
-   # Workloads named like the component (cassandra, hue, ...) match by name. Others (e.g. trino-coordinator
-   # labelled app=trino) are found by their app label.
-   local sts_name="${service}"
-   if ! kubectl get statefulset "${service}" -n "${namespace}" >/dev/null 2>&1; then
-      sts_name="$(kubectl get statefulset -n "${namespace}" -l "app=${service}" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null)"
+   # Workloads named like the component (cassandra, hue, ...) match by name. Multi-StatefulSet components are
+   # summed: trino-coordinator + trino-worker (app=trino), doris-fe + doris-be (labelled by the Doris operator).
+   local counts=""
+   local selector=""
+   local sts_fmt='{range .items[*]}{.spec.replicas} {.status.readyReplicas}{"\n"}{end}'
+   if kubectl get statefulset "${service}" -n "${namespace}" >/dev/null 2>&1; then
+      counts="$(kubectl get statefulset "${service}" -n "${namespace}" -o jsonpath='{.spec.replicas} {.status.readyReplicas}' 2>/dev/null)"
+   else
+      for selector in "app=${service}" "app.doris.ownerreference/name=${service}"; do
+         counts="$(kubectl get statefulset -n "${namespace}" -l "${selector}" -o jsonpath="${sts_fmt}" 2>/dev/null)"
+         [ -n "${counts}" ] && break
+      done
    fi
-   if [ -n "${sts_name}" ] && kubectl get statefulset "${sts_name}" -n "${namespace}" >/dev/null 2>&1; then
-      desired="$(kubectl get statefulset "${sts_name}" -n "${namespace}" -o jsonpath='{.spec.replicas}' 2>/dev/null)"
-      ready="$(kubectl get statefulset "${sts_name}" -n "${namespace}" -o jsonpath='{.status.readyReplicas}' 2>/dev/null)"
+   if [ -n "${counts}" ]; then
+      read -r desired ready <<< "$(printf '%s\n' "${counts}" | awk '{ d += $1; r += $2 } END { print d + 0, r + 0 }')"
    elif kubectl get deployment "${service}" -n "${namespace}" >/dev/null 2>&1; then
       desired="$(kubectl get deployment "${service}" -n "${namespace}" -o jsonpath='{.spec.replicas}' 2>/dev/null)"
       ready="$(kubectl get deployment "${service}" -n "${namespace}" -o jsonpath='{.status.readyReplicas}' 2>/dev/null)"
@@ -1166,7 +1179,7 @@ function activeOverlays(){
 
    if [ -n "${arg}" ]; then
       local rows=""
-      rows="$(printf "%-28s %-20s %-8s %s\n" "COMPONENT" "STATE" "CONSOLE" "SERVICE PORTS (port[:NodePort])"
+      rows="$(printf "%s\t%s\t%s\t%s\n" "COMPONENT" "STATE" "CONSOLE" "SERVICE PORTS (port[:NodePort])"
       while IFS= read -r target; do
          [ -n "${target}" ] || continue
          namespace="${target%_*}"
@@ -1181,8 +1194,8 @@ function activeOverlays(){
             $1 == c { split($2, a, ":"); p = a[1]
                       if (!(p in v)) { o[++n] = p; v[p] = $2 } else if ($2 ~ /:/) v[p] = $2 }
             END { for (i = 1; i <= n; i++) printf "%s%s", (i > 1 ? " " : ""), v[o[i]] }')"
-         printf "%-28s %-20s %-8s %s\n" "${target}" "${state:-unknown}" "${ui_np:--}" "${ports:--}"
-      done <<< "${active_list}")"
+         printf "%s\t%s\t%s\t%s\n" "${target}" "${state:-unknown}" "${ui_np:--}" "${ports:--}"
+      done <<< "${active_list}" | alignColumns)"
       echo ""
       banner "Service consoles  port mappings" "$(maxLineWidth "${rows}")"
       echo ""
