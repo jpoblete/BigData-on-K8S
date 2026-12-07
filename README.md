@@ -46,6 +46,7 @@ The manifests intentionally complete the images at pod startup by installing sma
 The **`warehouse`** profile runs Hive, Trino, Impala, Spark, and Apache Doris on one Kerberized Hive Metastore and
 HDFS, so every engine sees the same tables, and each has an editor in Hue. Spark and Impala also run in `secure`.
 
+- **Lab health console** (`secure`, `warehouse`): one password-protected page with a test query per engine every minute, checks on pods, keytabs, HDFS, disks, and logs, and a link to every web UI (Hue, Trino, Doris, Ranger, NameNode, Spark History, HiveServer2, LLAP). Warehouse `http://<node-ip>:30891/`, secure `:30892`, user `admin`, password from `./hiveCtl.sh get passwd <profile> lab-health`. [How to log in](#lab-health-console) · [Details](docs/lab-health.md)
 - **Apache Doris 4.1.5** reads and writes Hive and Iceberg tables, reads MySQL, PostgreSQL, and Oracle (no Cassandra catalog), with per-user Doris accounts in Hue (no password prompt; Hue reads them from a Secret). [Doris runbook](docs/doris-evaluation.md)
 - **Trino 484** queries the lake (`hive`, `iceberg`), Cassandra, MySQL, PostgreSQL, and Oracle. [Database catalogs](docs/trino-database-catalogs.md) · [Iceberg runbook](docs/trino-iceberg-runbook.md)
 - **Impala 4.5.3** next to the DataNodes, patched for the Hive 4 metastore. [Impala](docs/warehouse-profile.md#impala)
@@ -54,7 +55,7 @@ HDFS, so every engine sees the same tables, and each has an editor in Hue. Spark
 - **Replacing Sqoop and Oozie:** database ↔ lake copies with Trino, Spark JDBC, or Doris JDBC catalogs, all verified. [Details](docs/warehouse-profile.md#replacing-sqoop-and-oozie)
 - **Hue features beyond the editors:** what works in this Hue 4.12 build, what doesn't, and why. [Hue guide](docs/hue.md)
 - **One storage class, `bigdata-storage` (Retain), for every PVC:** network block storage (EBS, ...) when the cluster has it, with small starting sizes and `hiveCtl grow`; local-path otherwise. [Storage class](docs/operations.md#storage-class)
-- **Supervisor pod (`lab-health`)** checks pods, keytabs, HDFS, disks, and logs, runs a test query per engine every minute, and links every web UI, on one password-protected page. [Lab health](docs/lab-health.md) · Oracle keeps a day of RMAN backups. [Oracle backups](docs/trino-database-catalogs.md#oracle-archive-logs-and-backups)
+- Oracle keeps a day of RMAN backups. [Oracle backups](docs/trino-database-catalogs.md#oracle-archive-logs-and-backups)
 
 Full notes per engine: [What's New (November 2026)](docs/whats-new-2026-11.md).
 
@@ -78,6 +79,30 @@ Kubernetes **namespace = profile name**. Run one profile at a time on a local la
 
 `warehouse` needs a real multi-node cluster (~48 GiB+ RAM); `llap` is the largest profile that fits on kind.
 [Hardware sizes](docs/setup.md#hardware-requirements).
+
+## Lab health console
+
+**Start here after `./hiveCtl.sh start secure|warehouse`.** One page shows whether the whole stack is healthy:
+critical/warning/ok counts, a test query per engine every minute (Hive, Impala, Spark SQL, Trino, Doris), checks on
+pods, Kerberos keytabs, HDFS, disks and logs, and a link to every web UI (Hue, Trino, Doris, Ranger, HDFS NameNode,
+Spark History, HiveServer2, LLAP).
+
+| Profile | URL |
+|---------|-----|
+| `warehouse` | `http://<node-or-bastion-ip>:30891/` |
+| `secure` | `http://<node-or-bastion-ip>:30892/` |
+
+To log in:
+
+1. Get the password (an admin with `kubectl` access runs this):
+   `./hiveCtl.sh get passwd warehouse lab-health` (or `secure`). It is also in the table printed after the
+   profile's first start, row `lab-health`.
+2. Open the URL; the browser asks for a user and password (HTTP basic auth).
+3. User **`admin`**, password from step 1.
+
+No NodePort access? `kubectl port-forward svc/lab-health -n warehouse 8892:8080`, then `http://localhost:8892/`.
+The page is plain HTTP, so the password crosses the network unencrypted: lab use only.
+[Details](docs/lab-health.md)
 
 ## Documentation
 

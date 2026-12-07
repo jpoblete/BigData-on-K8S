@@ -9,15 +9,43 @@ runs in both: each run lists the namespace's Services and skips checks and test 
 have, so `secure` gets no Trino, Doris, Cassandra, PostgreSQL, or Oracle rows. `overlays/secure/lab-health` reuses
 the `warehouse` files with realm `SECURE.LAB` and its own NodePort.
 
-- **Page:** NodePort `30891` on `warehouse`, `30892` on `secure` (`http://<node-ip>:<port>/`, or
-  `http://<bastion-ip>:<port>/` through the bastion's HAProxy NodePort range), or
-  `kubectl port-forward svc/lab-health -n <profile> 8892:8080`.
-- **Login:** HTTP basic auth, user `admin`, password from `./hiveCtl.sh get passwd <profile> lab-health` (key
-  `lab-health-password` in Secret `hive-credentials`, generated when lab-health starts). Plain HTTP: the password
-  crosses the network unencrypted, so treat it as a lab-only screen, not access control. `/healthz` stays open.
-- **Layout:** status tiles, links to every NodePort web UI (Hue, Trino, Ranger, HDFS NameNode, Spark History,
-  HiveServer2, LLAP; found from the Services, so new ones show up by themselves), the test queries with a history
-  strip of the last hour, then the checks. Refreshes every 30 s.
+## Logging in
+
+| Profile | NodePort | URL |
+|---------|----------|-----|
+| `warehouse` | `30891` | `http://<node-ip>:30891/` |
+| `secure` | `30892` | `http://<node-ip>:30892/` |
+
+`<node-ip>` is any cluster node, or the bastion's IP (its HAProxy forwards the NodePort range).
+
+1. **Get the password.** Someone with `kubectl` access to the namespace runs:
+
+   ```bash
+   ./hiveCtl.sh get passwd warehouse lab-health     # or: secure
+   ```
+
+   The value is key `lab-health-password` in Secret `hive-credentials`, generated the first time lab-health
+   starts. It is also in the password table printed at the end of the profile's first `./hiveCtl.sh start`
+   (row `lab-health`). Without `hiveCtl.sh`:
+   `kubectl get secret hive-credentials -n warehouse -o jsonpath='{.data.lab-health-password}' | base64 -d; echo`
+2. **Open the URL.** The browser shows a user/password prompt (HTTP basic auth).
+3. **Log in** as user **`admin`** with the password from step 1. The browser remembers it for the session.
+
+No route to the NodePorts? Forward the Service and open `http://localhost:8892/`:
+
+```bash
+kubectl port-forward svc/lab-health -n warehouse 8892:8080
+```
+
+The page is plain HTTP: the password crosses the network unencrypted, so treat it as a lab-only screen, not
+access control. `/healthz` stays open (no login) for probes.
+
+## Page
+
+- **Layout:** status tiles (critical, warnings, ok), links to every NodePort web UI (Doris, HDFS NameNode,
+  HiveServer2, Hue, LLAP daemon, Ranger, Spark History, Trino; found from the Services, so new ones show up by
+  themselves), the test queries with a history strip of the last hour, then the checks. Refreshes every 30 s.
+  The web UIs have their own logins: `./hiveCtl.sh list passwd <profile>` shows which password belongs to which UI.
 - **JSON:** `/api/status` (checks plus test query history). **Pod logs:** `/logs?pod=hue-0&tail=200` (optional `container=`, `since=1h`).
   **All logs:** `/logs/bundle?since=1h` downloads a tar.gz with every container's logs.
 - **Problems** also go to the pod log: `kubectl logs deploy/lab-health -n <profile>`.
@@ -27,7 +55,7 @@ the `warehouse` files with realm `SECURE.LAB` and its own NodePort.
 
 | Group | What | Bad when |
 |-------|------|----------|
-| pods | Phase, readiness, waiting reasons (CrashLoopBackOff, ImagePullBackOff), restarts in the last 24 h | Not running or ready; recent restart (warn) |
+| pods | Phase, readiness, waiting reasons (CrashLoopBackOff, ImagePullBackOff), restarts in the last 24 h (finished Job pods are skipped) | Not running or ready; restart in the last hour (warn; listed as ok with its detail for the rest of the 24 h) |
 | endpoints | TCP to the KDC, ZooKeeper, NameNode, metastores, HiveServer2, LLAP, Impala, Spark Thrift and History, Doris, Ranger, the databases, Cassandra; HTTP to Trino (`starting:false`), Hue, the Impala coordinator, and the Doris FE | Unreachable |
 | keytabs | Every principal in Secrets `kerberos-keytabs` and `doris-keytab` (`warehouse` only) against its key version (kvno) in the KDC | kvno differs or principal missing: that pod's keytab is stale; run `./hiveCtl.sh resync-keytabs <profile>` and restart it |
 | hdfs | `hdfs dfsadmin` on the NameNode (as `hdfs`): safe mode, live DataNodes, missing and corrupt blocks | Safe mode or missing blocks (crit); fewer than 3 DataNodes (warn) |
