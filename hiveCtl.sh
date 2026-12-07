@@ -22,9 +22,44 @@ PATH="${HIVECTL_BIN_DIR}:${PATH}"
 HIVECTL_LOCAL_PATH_STORAGE_URL="${HIVECTL_LOCAL_PATH_STORAGE_URL:-https://raw.githubusercontent.com/rancher/local-path-provisioner/master/deploy/local-path-storage.yaml}"
 HIVECTL_KUSTOMIZE_INSTALL_URL="${HIVECTL_KUSTOMIZE_INSTALL_URL:-https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh}"
 HIVE_STORAGE_CLASS_NAME="${HIVE_STORAGE_CLASS_NAME:-bigdata-storage}"
+HIVECTL_LOG_DIR="${HIVECTL_LOG_DIR:-${HIVECTL_ROOT}/.hivectl/logs}"
+HIVECTL_LOG_KEEP="${HIVECTL_LOG_KEEP:-30}"
+HIVECTL_LOG=""
 #
 # Helpers
 #
+# Write console output plus an xtrace of every command (function:line) to a per-run log.
+# ERR traps cannot be used: bash suppresses them for the `cmd || return 1` idiom used throughout.
+# The trace holds expanded secrets, so the log is created mode 600 under the git-ignored .hivectl/.
+function initRunLog(){
+   case "${1:-}" in
+      ""|__*|help|available|status|list|get) return 0 ;;
+   esac
+   mkdir -p "${HIVECTL_LOG_DIR}" 2>/dev/null || return 0
+   HIVECTL_LOG="${HIVECTL_LOG_DIR}/hiveCtl-$(date +%Y%m%d-%H%M%S)-$(printf '%s' "$*" | tr -c 'A-Za-z0-9_-' '_').log"
+   ( umask 077; : > "${HIVECTL_LOG}" ) || { HIVECTL_LOG=""; return 0; }
+   ls -1t "${HIVECTL_LOG_DIR}"/hiveCtl-*.log 2>/dev/null | tail -n +"$((HIVECTL_LOG_KEEP + 1))" | xargs -r rm -f
+   exec 19>>"${HIVECTL_LOG}"
+   echo "### hiveCtl $* | pid $$ | $(date '+%F %T %Z') | $(git -C "${HIVECTL_ROOT}" rev-parse --short HEAD 2>/dev/null)" >&19
+   exec > >(tee -a "${HIVECTL_LOG}") 2>&1
+   BASH_XTRACEFD=19
+   PS4='+ [${SECONDS}s] ${FUNCNAME[0]:-main}():${LINENO} '
+   set -x
+   trap 'reportRunFailure $?' EXIT
+}
+# On a non-zero exit, show the function call path that led to the last failed command.
+function reportRunFailure(){
+   { set +x; } 2>/dev/null
+   local rc="$1"
+   [ "${rc}" = "0" ] && return 0
+   [ -n "${HIVECTL_LOG}" ] || return 0
+   {
+      echo ""
+      echo "hiveCtl: FAILED (exit ${rc}). Last traced commands (function():line):"
+      grep -E '^\++ \[[0-9]+s\] ' "${HIVECTL_LOG}" | grep -v 'reportRunFailure' | tail -n 25 | sed 's/^/   /'
+      echo "hiveCtl: full trace: ${HIVECTL_LOG}"
+   } >&2
+}
 # Print command usage and supported actions.
 function help(){
    echo "Usage:  hiveCtl [available|start|stop|status|restart|backup|restore|cleanup|disk|resync-keytabs] <overlay> [<component>]"
@@ -1440,8 +1475,8 @@ function startOverlay(){
                echo "Hadoop NameNode is active but DataNodes are missing; applying DataNode overlay ..."
                applyOverlayKustomize "./overlays/${namespace}/hadoop-datanode/" || return 1
             fi
-            waitForReady "${namespace}" "hadoop-datanode"
-            waitForReady "${namespace}" "hadoop-namenode"
+            waitForReady "${namespace}" "hadoop-datanode" || return 1
+            waitForReady "${namespace}" "hadoop-namenode" || return 1
             ;;
          1) startSecureHadoop "${namespace}" || return 1 ;;
          *) return 1 ;;
@@ -1482,7 +1517,7 @@ function startOverlay(){
          if { [ "${namespace}" = "secure" ] || [ "${namespace}" = "warehouse" ]; } && [ "${service}" = "impala" ]; then
             ensureImpalaKeytabs "${namespace}" || return 1
          fi
-         waitForReady "${namespace}" "${service}"
+         waitForReady "${namespace}" "${service}" || return 1
          if [ "${namespace}" = "secure" ] && [ "${service}" = "krb5kdc" ]; then
             ensureKerberosKeytabSecret "${namespace}" || return 1
          fi
@@ -1530,7 +1565,7 @@ function startOverlay(){
             if { [ "${namespace}" = "secure" ] || [ "${namespace}" = "warehouse" ]; } && [ "${service}" = "ranger" ]; then
                waitForRangerMysqlInit "${namespace}" || return 1
             fi
-            waitForReady "${namespace}" "${service}"
+            waitForReady "${namespace}" "${service}" || return 1
             if [ "${namespace}" = "secure" ] && [ "${service}" = "krb5kdc" ]; then
                ensureKerberosKeytabSecret "${namespace}" || return 1
             fi
@@ -5240,4 +5275,5 @@ main(){
 esac
 }
 
+initRunLog "$@"
 main "$@"
