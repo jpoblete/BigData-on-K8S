@@ -1179,7 +1179,7 @@ function activeOverlays(){
 
    if [ -n "${arg}" ]; then
       local rows=""
-      rows="$(printf "%s\t%s\t%s\t%s\n" "COMPONENT" "STATE" "CONSOLE" "SERVICE PORTS (port[:NodePort])"
+      rows="$( { printf "%s\t%s\t%s\t%s\n" "COMPONENT" "STATE" "CONSOLE" "SERVICE PORTS (port[:NodePort])"
       while IFS= read -r target; do
          [ -n "${target}" ] || continue
          namespace="${target%_*}"
@@ -1195,7 +1195,7 @@ function activeOverlays(){
                       if (!(p in v)) { o[++n] = p; v[p] = $2 } else if ($2 ~ /:/) v[p] = $2 }
             END { for (i = 1; i <= n; i++) printf "%s%s", (i > 1 ? " " : ""), v[o[i]] }')"
          printf "%s\t%s\t%s\t%s\n" "${target}" "${state:-unknown}" "${ui_np:--}" "${ports:--}"
-      done <<< "${active_list}" | alignColumns)"
+      done <<< "${active_list}"; } | alignColumns)"
       echo ""
       banner "Service consoles  port mappings" "$(maxLineWidth "${rows}")"
       echo ""
