@@ -12,6 +12,8 @@ HIVE_LOG_DIR="${HIVE_LOG_DIR:-${HIVE_HOME}/log}"
 HIVE_LOG_HDFS_BASE="${HIVE_LOG_HDFS_BASE:-}"
 HIVE_LOG_HDFS_SYNC_INTERVAL_SEC="${HIVE_LOG_HDFS_SYNC_INTERVAL_SEC:-300}"
 HIVE_LOG_HDFS_HISTORY_MAX="${HIVE_LOG_HDFS_HISTORY_MAX:-10}"
+# Stamped copies kept per tez/llap application log. Those logs only grow, so the stable file already has it all.
+HIVE_LOG_HDFS_APP_HISTORY_MAX="${HIVE_LOG_HDFS_APP_HISTORY_MAX:-0}"
 HIVE_LOG_LOCAL_GC_MAX="${HIVE_LOG_LOCAL_GC_MAX:-5}"
 HIVE_LOG_LOCAL_MAIN_MAX="${HIVE_LOG_LOCAL_MAIN_MAX:-2}"
 HIVE_LOG_SCRATCH_STRINGS_MAX="${HIVE_LOG_SCRATCH_STRINGS_MAX:-32768}"
@@ -744,13 +746,27 @@ push_log_snapshot() {
    local stamp="$3"
    local local_file="$4"
    local hdfs_name="$5"
+   local keep="${6:-${HIVE_LOG_HDFS_HISTORY_MAX}}"
+   local marker="${local_file}.pushed"
+   local sig
 
-   hdfs dfs -mkdir -p "${dest}/${hist_subdir}" || return 1
+   # Unchanged since the last upload: skip, or every interval writes another full copy to HDFS.
+   sig="$(stat -c '%s %Y' "${local_file}" 2>/dev/null || stat -f '%z %m' "${local_file}" 2>/dev/null)"
+   if [ -n "${sig}" ] && [ "$(cat "${marker}" 2>/dev/null)" = "${sig}" ]; then
+      return 0
+   fi
+   hdfs dfs -mkdir -p "$(dirname "${dest}/${hdfs_name}")" || return 1
    if ! hdfs dfs -put -f "${local_file}" "${dest}/${hdfs_name}"; then
       return 1
    fi
-   if hdfs dfs -put -f "${local_file}" "${dest}/${hist_subdir}/${stamp}.log"; then
-      prune_hdfs_dir "${dest}/${hist_subdir}" "${HIVE_LOG_HDFS_HISTORY_MAX}"
+   echo "${sig}" > "${marker}" 2>/dev/null || true
+   if [ "${keep}" -gt 0 ]; then
+      hdfs dfs -mkdir -p "${dest}/${hist_subdir}" || return 1
+      if hdfs dfs -put -f "${local_file}" "${dest}/${hist_subdir}/${stamp}.log"; then
+         prune_hdfs_dir "${dest}/${hist_subdir}" "${keep}"
+      fi
+   else
+      hdfs dfs -rm -r -f -skipTrash "${dest}/${hist_subdir}" >/dev/null 2>&1 || true
    fi
    echo "hdfs-log-sync: updated ${dest}/${hdfs_name} (from $(basename "${local_file}"))"
    return 0
@@ -820,7 +836,7 @@ push_llap_log_snapshots() {
       [ -f "${f}" ] || continue
       base="$(basename "${f}")"
       app="${base%.log}"
-      if push_log_snapshot "${dest}" "llap/${app}" "${stamp}" "${f}" "llap/${base}"; then
+      if push_log_snapshot "${dest}" "llap/${app}" "${stamp}" "${f}" "llap/${base}" "${HIVE_LOG_HDFS_APP_HISTORY_MAX}"; then
          pushed=1
       fi
    done
@@ -843,7 +859,7 @@ push_tez_log_snapshots() {
       [ -f "${f}" ] || continue
       base="$(basename "${f}")"
       app="${base%.log}"
-      if push_log_snapshot "${dest}" "tez/${app}" "${stamp}" "${f}" "tez/${base}"; then
+      if push_log_snapshot "${dest}" "tez/${app}" "${stamp}" "${f}" "tez/${base}" "${HIVE_LOG_HDFS_APP_HISTORY_MAX}"; then
          pushed=1
       fi
    done
