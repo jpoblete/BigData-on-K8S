@@ -148,9 +148,11 @@ def check_pods(results, pods):
             elif not cs.get("ready"):
                 check(results, "pods", name, "warn", "%s not ready" % cs["name"])
             elif last and parse_ts(last.get("finishedAt", "1970-01-01T00:00:00Z")) > now() - dt.timedelta(hours=24):
-                check(results, "pods", name, "warn", "%s restarted %s ago (%s, exit %s)" % (
-                    cs["name"], ago(parse_ts(last["finishedAt"])), last.get("reason"), last.get("exitCode")))
-    if not any(r["group"] == "pods" for r in results):
+                # Warn for the first hour after a restart, then keep the row as ok for the rest of the day.
+                finished = parse_ts(last["finishedAt"])
+                check(results, "pods", name, "warn" if finished > now() - dt.timedelta(hours=1) else "ok",
+                      "%s restarted %s ago (%s, exit %s)" % (cs["name"], ago(finished), last.get("reason"), last.get("exitCode")))
+    if not any(r["group"] == "pods" and r["status"] != "ok" for r in results):
         check(results, "pods", "all", "ok", "%d pods running and ready" % len(pods))
 
 
