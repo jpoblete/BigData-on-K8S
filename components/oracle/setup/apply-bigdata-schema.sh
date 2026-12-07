@@ -17,18 +17,20 @@ if ! kubectl -n "${NS}" get secret hive-credentials -o jsonpath='{.data.oracle-t
 fi
 PW="$(kubectl -n "${NS}" get secret hive-credentials -o jsonpath='{.data.oracle-trino-password}' | base64 -d)"
 
-# The pod is Ready once the listener answers. FREEPDB1 is created after that on a new volume.
-echo "Waiting for Oracle FREEPDB1 to open ..."
+# The pod is Ready once the listener answers. FREEPDB1 is created after that on a new volume, which takes
+# 10+ minutes on block storage; sqlplus fails until the instance is up, so failures just mean "not yet".
+echo "Waiting for Oracle FREEPDB1 to open (first start creates the database; up to 30 min) ..."
 kubectl -n "${NS}" exec -i "${POD}" -- bash -s <<'EOS'
-set -euo pipefail
+set -uo pipefail
 mode=""
-for _ in $(seq 1 60); do
-  mode="$(sqlplus -s / as sysdba <<'SQL'
+for _ in $(seq 1 180); do
+  mode="$(timeout 60 sqlplus -s / as sysdba <<'SQL' 2>/dev/null
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 VERIFY OFF
+WHENEVER SQLERROR EXIT FAILURE
 SELECT open_mode FROM v$pdbs WHERE name = 'FREEPDB1';
 EXIT
 SQL
-)"
+)" || mode=""
   mode="$(printf '%s' "${mode}" | tr -d '[:space:]')"
   if [ "${mode}" = "READWRITE" ]; then
     exit 0
