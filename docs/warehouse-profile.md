@@ -12,7 +12,7 @@ The `warehouse` profile is a Kerberos-secured data warehouse in the `warehouse` 
 | Layer | Component | Image / source |
 |-------|-----------|----------------|
 | KDC | MIT Kerberos | `debian:bookworm-slim` (overlay `overlays/warehouse/krb5kdc`, host list `warehouse-hosts.list`) |
-| HDFS | 1 NameNode + 3 DataNodes, `dfs.replication=3` | `apache/hadoop:3.4.1` |
+| HDFS | 1 NameNode + 3 DataNodes, `dfs.replication=3` (2 on block storage) | `apache/hadoop:3.4.1` |
 | ZooKeeper | SASL/Kerberos | overlay `overlays/warehouse/zookeeper` |
 | Cassandra (Kerberos ring) | 3 nodes, Kerberos-only auth | `jpoblete73/cassandra-kerberos:4.1.12` (custom, amd64 + arm64, see below) |
 | Cassandra (`trino` DC) | 1 node (`cassandra-trino`), password auth + mTLS, read by Trino | `jpoblete73/cassandra-kerberos:4.1.12` (overlay `overlays/warehouse/cassandra-trino`) |

@@ -76,6 +76,14 @@ Volumes can't shrink. On local-path, `grow` refuses because sizes aren't enforce
 [supervisor](lab-health.md) warns at 80% use; for local-path volumes it reports the folder's own size and the
 node disk's use.
 
+**Replication follows the backend.** On local-path a volume is the only copy of its data, so HDFS keeps 3 copies
+of each block and Cassandra 3 copies of each row (`warehouse` DC). Block storage is already redundant and follows
+its pod to another node, so the copies there only keep data readable while a pod restarts or moves; `hiveCtl.sh`
+sets 2. At apply time it writes `dfs.replication` into every `hdfs-site.xml` (NameNode, DataNodes, metastore,
+HiveServer2, LLAP, Spark, Trino, Impala) and `KS_RF` on `cassandra-trino-0`, which `createCassandraTable.sh` uses
+for new keyspaces. `HIVECTL_REPLICATION=<n>` overrides. Existing HDFS files and keyspaces keep their replication;
+change them with `hdfs dfs -setrep -R <n> /` and `ALTER KEYSPACE`.
+
 `cleanup` discards data on purpose: before deleting the PVCs it switches the namespace's block-storage PVs to
 `Delete`, so the CSI driver removes the disks instead of leaving billed, orphaned volumes behind.
 

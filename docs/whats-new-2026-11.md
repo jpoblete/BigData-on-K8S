@@ -69,7 +69,8 @@ Details: [Spark and Iceberg runbook](spark-iceberg.md). Where each engine's quer
   cluster's network block storage (EBS, GCE PD, Azure Disk, ...) when there is one, so volumes follow their pods
   to any node, start small (most 5Gi), and grow in place with `./hiveCtl.sh grow <profile> <pvc> <size>`.
   Without block storage (Docker Desktop, kind) it uses local-path, where sizes aren't enforced.
-  `cleanup` removes the block-storage disks it discards. [Storage class](operations.md#storage-class)
+  `cleanup` removes the block-storage disks it discards. On block storage HDFS and Cassandra keep 2 copies
+  instead of 3. [Storage class](operations.md#storage-class)
 - **Supervisor pod `lab-health`** (`warehouse` on NodePort `30891`, `secure` on `30892`): pods, endpoints, keytab
   versions against the KDC, HDFS, disks, and log patterns every 5 minutes; a count query per engine every minute
   (Hive, Impala, Spark SQL, Trino catalogs, Doris); links to every web UI; log retrieval and bundles. Basic auth

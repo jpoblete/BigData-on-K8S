@@ -14,7 +14,7 @@ mini:         apache/hive:4.2.0   (Hive Metastore + HiveServer2)
 llap:         apache/hive:nightly (Hive Metastore x2, HiveServer2 x2, LLAP daemon x2)
               apache/hadoop:3.4.1, gethue/hue:latest
 secure:       apache/hive:nightly (same LLAP stack as llap: Metastore x2, HiveServer2 x2, LLAP daemon x2)
-              apache/hadoop:3.4.1 (HDFS: 1 NameNode + 3 DataNode StatefulSets; Kerberos; dfs.replication=3)
+              apache/hadoop:3.4.1 (HDFS: 1 NameNode + 3 DataNode StatefulSets; Kerberos; dfs.replication=3, 2 on block storage)
               debian:bookworm-slim (MIT KDC in krb5kdc-0)
               gethue/hue:latest (Hue → HS2 and Impala with SASL/Kerberos backend)
               apache/impala:4.5.3-statestored + jpoblete73/impala:4.5.3-{catalogd,impalad_coord_exec}-hive4

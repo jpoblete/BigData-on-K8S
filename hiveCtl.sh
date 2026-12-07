@@ -1193,8 +1193,8 @@ function startSecureHadoop(){
    ensureAdminSecrets "${namespace}" || return 1
    ensureKerberosKeytabSecret "${namespace}" || return 1
    echo "Starting Overlay: ${namespace}_hadoop (namenode + 3 datanodes) ..."
-   kustomize build "${nn_path}" --load-restrictor LoadRestrictionsNone | kubectl apply -f - || return 1
-   kustomize build "${dn_path}" --load-restrictor LoadRestrictionsNone | kubectl apply -f - || return 1
+   applyOverlayKustomize "${nn_path}" || return 1
+   applyOverlayKustomize "${dn_path}" || return 1
    waitForReady "${namespace}" "hadoop-datanode" || return 1
    waitForReady "${namespace}" "hadoop-namenode" || return 1
 }
@@ -1323,19 +1323,75 @@ function applyOverlayKustomize(){
    manifest="$(portableManifestRewrite "${manifest}")"
    printf '%s\n' "${manifest}" | kubectl apply -f -
 }
+# Copies of HDFS blocks and Cassandra rows (warehouse DC). Local-path volumes live on one node's disk, so they
+# need 3; network block storage is already redundant and follows its pod to another node, so 2 is enough to stay
+# up while one pod restarts. HIVECTL_REPLICATION overrides.
+function labReplication(){
+   local provisioner=""
+
+   if [ -n "${HIVECTL_REPLICATION:-}" ]; then
+      echo "${HIVECTL_REPLICATION}"
+      return
+   fi
+   provisioner="$(kubectl get storageclass "${HIVE_STORAGE_CLASS_NAME}" -o jsonpath='{.provisioner}' 2>/dev/null)"
+   if [ -n "${provisioner}" ] && [ "${provisioner}" != "rancher.io/local-path" ]; then
+      echo 2
+   else
+      echo 3
+   fi
+}
+# Set dfs.replication in every hdfs-site.xml of a rendered manifest (replacing it, or adding it after
+# <configuration> where the file relies on Hadoop's default of 3), and the KS_RF env (Cassandra keyspaces).
+function rewriteReplication(){
+   python3 -c '
+import re, sys
+rf = sys.argv[1]
+lines = sys.stdin.read().split("\n")
+out, i = [], 0
+while i < len(lines):
+    line = lines[i]
+    m = re.match(r"^(\s*)hdfs-site\.xml: \|", line)
+    if not m:
+        out.append(line)
+        i += 1
+        continue
+    indent = len(m.group(1))
+    j = i + 1
+    while j < len(lines) and (not lines[j].strip() or len(lines[j]) - len(lines[j].lstrip()) > indent):
+        j += 1
+    block = "\n".join(lines[i:j])
+    if "<name>dfs.replication</name>" in block:
+        block = re.sub(r"(<name>dfs\.replication</name>\s*<value>)[^<]*(</value>)", r"\g<1>" + rf + r"\g<2>", block)
+    else:
+        block = re.sub(r"^(\s*)(<configuration>)\s*$",
+                       lambda c: "%s%s\n%s   <property><name>dfs.replication</name><value>%s</value></property>"
+                       % (c.group(1), c.group(2), c.group(1), rf), block, count=1, flags=re.M)
+    out.append(block)
+    i = j
+text = "\n".join(out)
+text = re.sub(r"(- name: KS_RF\n\s+value: )\"?\d+\"?", r"\g<1>" + chr(34) + rf + chr(34), text)
+sys.stdout.write(text)
+' "$1"
+}
 # Per-cluster portability (kind desktop vs EC2/Cloudera K8S). Only rewrites when the
 # variable is set, so defaults (kind + local images + bigdata-storage) are unchanged.
 #   HIVE_STORAGE_CLASS_NAME  -> PVC/StatefulSet storageClassName (cluster's own class)
 #   HIVE_IMAGE_REGISTRY      -> prefix for hive-on-k8s/* images (e.g. registry.example.com/hive)
+#   labReplication != 3      -> dfs.replication and Cassandra KS_RF (block storage)
 function portableManifestRewrite(){
    local manifest="$1"
    local default_sc="bigdata-storage"
+   local rf=""
 
    if [ -n "${HIVE_STORAGE_CLASS_NAME:-}" ] && [ "${HIVE_STORAGE_CLASS_NAME}" != "${default_sc}" ]; then
       manifest="$(printf '%s\n' "${manifest}" | sed "s|storageClassName: ${default_sc}|storageClassName: ${HIVE_STORAGE_CLASS_NAME}|g")"
    fi
    if [ -n "${HIVE_IMAGE_REGISTRY:-}" ]; then
       manifest="$(printf '%s\n' "${manifest}" | sed "s|image: hive-on-k8s/|image: ${HIVE_IMAGE_REGISTRY%/}/|g")"
+   fi
+   rf="$(labReplication)"
+   if [ "${rf}" != "3" ]; then
+      manifest="$(printf '%s\n' "${manifest}" | rewriteReplication "${rf}")" || return 1
    fi
    printf '%s\n' "${manifest}"
 }
@@ -1382,7 +1438,7 @@ function startOverlay(){
             # NameNode may exist without DataNodes (partial earlier start); apply the DataNode overlay if missing.
             if ! kubectl get statefulset hadoop-datanode -n "${namespace}" >/dev/null 2>&1; then
                echo "Hadoop NameNode is active but DataNodes are missing; applying DataNode overlay ..."
-               kustomize build "./overlays/${namespace}/hadoop-datanode/" --load-restrictor LoadRestrictionsNone | kubectl apply -f - || return 1
+               applyOverlayKustomize "./overlays/${namespace}/hadoop-datanode/" || return 1
             fi
             waitForReady "${namespace}" "hadoop-datanode"
             waitForReady "${namespace}" "hadoop-namenode"

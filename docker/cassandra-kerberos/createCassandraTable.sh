@@ -15,7 +15,7 @@
 # cassandra-trino uses the local password role and the mounted client certificate.
 #   createCassandraTable.sh keyspace table_name cols_number partitions clusters rows
 #
-#   keyspace    : existing keyspace, or created with replication from KS_RF (default 3)
+#   keyspace    : existing keyspace, or created with replication from KS_RF (default 3; hiveCtl sets 2 on block storage)
 #                 and KS_RF_TRINO (default 1)
 #   table_name  : table name, for example dummy_10_10_10
 #   cols_number : number of columns, minimum 3 (default 3)

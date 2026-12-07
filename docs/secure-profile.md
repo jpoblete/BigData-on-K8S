@@ -8,7 +8,7 @@ For day-to-day commands, see [README.md](../README.md) (profiles, `hiveCtl`, smo
 
 | Area | `llap` | `secure` |
 |------|--------|----------|
-| HDFS | Single Hadoop pod | **1 NameNode + 3 DataNodes**, Kerberos, `dfs.replication=3` |
+| HDFS | Single Hadoop pod | **1 NameNode + 3 DataNodes**, Kerberos, `dfs.replication=3` (2 on block storage) |
 | ZooKeeper | Plain TCP | **SASL/Kerberos** (`overlays/secure/zookeeper/`) |
 | Hive auth | JDBC password | **Kerberos** (Metastore SASL, HS2 `KERBEROS`) |
 | ZK connect strings | `zookeeper.llap.svc.cluster.local:2181` | **`zookeeper-0.zookeeper.secure.svc.cluster.local:2181`** (pod FQDN) |
