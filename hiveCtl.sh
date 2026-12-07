@@ -1077,15 +1077,18 @@ function overlayWebUiNodePort(){
    esac
    printf '%s' "${np}"
 }
-# Print a title centred in a 71-column line of '='.
+# Print a title centred in a line of '=' (default 71 columns).
 function banner(){
    local title=" $1 "
-   local width=71
+   local width="${2:-71}"
    local left=$(( (width - ${#title}) / 2 ))
    local right=$(( width - ${#title} - left ))
    [ "${left}" -gt 0 ] || left=0
    [ "${right}" -gt 0 ] || right=0
    printf '%s%s%s\n' "$(printf '%*s' "${left}" '' | tr ' ' '=')" "${title}" "$(printf '%*s' "${right}" '' | tr ' ' '=')"
+}
+function maxLineWidth(){
+   printf '%s\n' "$1" | awk '{ if (length($0) > m) m = length($0) } END { print m + 0 }'
 }
 # Human-readable run state for one overlay workload (StatefulSet or Deployment name = service).
 function overlayComponentState(){
@@ -1162,10 +1165,8 @@ function activeOverlays(){
    done
 
    if [ -n "${arg}" ]; then
-      echo ""
-      banner "Service consoles  port mappings"
-      echo ""
-      printf "%-28s %-20s %-8s %s\n" "COMPONENT" "STATE" "CONSOLE" "SERVICE PORTS (port[:NodePort])"
+      local rows=""
+      rows="$(printf "%-28s %-20s %-8s %s\n" "COMPONENT" "STATE" "CONSOLE" "SERVICE PORTS (port[:NodePort])"
       while IFS= read -r target; do
          [ -n "${target}" ] || continue
          namespace="${target%_*}"
@@ -1181,7 +1182,11 @@ function activeOverlays(){
                       if (!(p in v)) { o[++n] = p; v[p] = $2 } else if ($2 ~ /:/) v[p] = $2 }
             END { for (i = 1; i <= n; i++) printf "%s%s", (i > 1 ? " " : ""), v[o[i]] }')"
          printf "%-28s %-20s %-8s %s\n" "${target}" "${state:-unknown}" "${ui_np:--}" "${ports:--}"
-      done <<< "${active_list}"
+      done <<< "${active_list}")"
+      echo ""
+      banner "Service consoles  port mappings" "$(maxLineWidth "${rows}")"
+      echo ""
+      printf '%s\n' "${rows}"
       return "${status}"
    fi
    printf "%s" "${active_list}"
@@ -4407,15 +4412,17 @@ function showPasswordsOnce(){
       -o jsonpath='{.metadata.annotations.hivectl/passwords-shown}' 2>/dev/null)"
    [ -n "${shown}" ] && return 0
 
-   echo ""
-   banner "Passwords for namespace ${overlay} (shown once)"
-   printf "%-16s %-28s %s\n" "ALIAS" "SECRET_KEY" "VALUE"
+   local rows=""
+   rows="$(printf "%-16s %-28s %s\n" "ALIAS" "SECRET_KEY" "VALUE"
    for alias in $(passwdAliasesForOverlay "${overlay}"); do
       key="$(passwdSecretKeyForAlias "${alias}")" || continue
       value="$(kubectl get secret hive-credentials -n "${overlay}" -o "jsonpath={.data.${key}}" 2>/dev/null | base64 -d 2>/dev/null)"
       [ -n "${value}" ] || continue
       printf "%-16s %-28s %s\n" "${alias}" "${key}" "${value}"
-   done
+   done)"
+   echo ""
+   banner "Passwords for namespace ${overlay} (shown once)" "$(maxLineWidth "${rows}")"
+   printf '%s\n' "${rows}"
    echo ""
    echo "To retrieve specific passwords, use: hiveCtl.sh get passwd ${overlay} <alias>"
    echo ""
