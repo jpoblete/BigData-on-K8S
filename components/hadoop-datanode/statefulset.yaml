@@ -21,6 +21,8 @@ spec:
     spec:
       serviceAccountName: hadoop
       automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 100
       affinity:
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
