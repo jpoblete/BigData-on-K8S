@@ -263,8 +263,8 @@ patches:
             nodePort: 31511
             name: rpc
             protocol: TCP
-          - port: 15002
-            targetPort: 15002
+          - port: 31512
+            targetPort: 31512
             nodePort: 31512
             name: web
             protocol: TCP

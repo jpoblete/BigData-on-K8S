@@ -95,8 +95,8 @@ function help(){
    echo "  Same port-forward + monitor pattern as Hue. Disable: HIVECTL_RANGER_PORT_FORWARD=0"
    echo "  Port: HIVECTL_RANGER_LOCAL_PORT=6080   Monitor: HIVECTL_RANGER_PORT_FORWARD_MONITOR=0"
    echo "  Login: admin + password from: kubectl get secret hive-credentials -n secure -o jsonpath='{.data.ranger-admin-password}' | base64 -d; echo"
-   echo "LLAP daemon UI: http://localhost:15002 after start llapdaemon (pod llapdaemon-0)"
-   echo "  Disable: HIVECTL_LLAP_DAEMON_PORT_FORWARD=0   Port: HIVECTL_LLAP_DAEMON_LOCAL_PORT=15002"
+   echo "LLAP daemon UI: http://localhost:15002 (llap), :31512 (secure), :31502 (warehouse) after start llapdaemon (pod llapdaemon-0)"
+   echo "  Disable: HIVECTL_LLAP_DAEMON_PORT_FORWARD=0   Port: HIVECTL_LLAP_DAEMON_LOCAL_PORT (must equal the LLAP web port)"
    echo "HiveServer2 (standalone|mini|llap|secure|warehouse): port-forward thrift/http/webui (base+0/+1/+2):"
    echo "  standalone 11000-11002 · mini 11100-11102 · llap 11200-11202 · secure 11300-11302 · warehouse 11400-11402"
    echo "  Disable: HIVECTL_HS2_PORT_FORWARD=0   Override bases: HIVECTL_HS2_LOCAL_PORT_BASE=<port>"
@@ -1004,7 +1004,7 @@ function overlays(){
    #
    find ./overlays -name kustomization.yaml -type f -print | awk -F/ 'NF >= 4 {print $3"_"$4}' | sort
 }
-# First NodePort in ns whose Service targets container port want_port (9870 = NN UI, 15002 = LLAP web).
+# First NodePort in ns whose Service targets container port want_port (9870 = NN UI, llapWebPort = LLAP web).
 function firstServiceNodePortForTargetPort(){
    local namespace="$1"
    local want_port="$2"
@@ -1064,7 +1064,7 @@ function overlayWebUiNodePort(){
       llapdaemon)
          np="$(kubectl get svc llapdaemon -n "${namespace}" -o jsonpath='{.spec.ports[?(@.name=="web")].nodePort}' 2>/dev/null)"
          if [ -z "${np}" ]; then
-            np="$(firstServiceNodePortForTargetPort "${namespace}" 15002)"
+            np="$(firstServiceNodePortForTargetPort "${namespace}" "$(llapWebPort "${namespace}")")"
          fi
          ;;
       hadoop-namenode)
@@ -2033,6 +2033,7 @@ function hs2DefaultNodePort(){
       mini) base=31010 ;;
       llap) base=31020 ;;
       secure) base=31030 ;;
+      warehouse) base=31040 ;;
       *) base=31000 ;;
    esac
    case "${which}" in
@@ -2040,6 +2041,18 @@ function hs2DefaultNodePort(){
       http|1) echo $((base + 1)) ;;
       webui|2) echo $((base + 2)) ;;
       *) echo "${base}" ;;
+   esac
+}
+# HS2 / LLAP web UI container ports equal their NodePorts: Hive's HttpServer picks the handler from the
+# Host header port, so a NodePort that differs from the container port answers "No handler found".
+function hs2WebUiPort(){
+   hs2DefaultNodePort "$1" webui
+}
+function llapWebPort(){
+   case "${1:-}" in
+      secure) echo 31512 ;;
+      warehouse) echo 31502 ;;
+      *) echo 15002 ;;
    esac
 }
 function hs2PortForwardPidFile(){
@@ -2054,7 +2067,7 @@ function hs2WebUiUpstreamPidFile(){
    local namespace="${1:-mini}"
    echo "$(hiveCtlStateDir)/${namespace}-hs2-webui-upstream-pf.pid"
 }
-# Loopback-only kubectl target for HS2 Web UI (Host header must stay :10002 for Hive HttpServer).
+# Loopback-only kubectl target for HS2 Web UI (the proxy rewrites Host to the container web port).
 function hs2WebUiUpstreamPort(){
    case "${1:-}" in
       standalone) echo 40000 ;;
@@ -2185,7 +2198,7 @@ function startHs2PortForwardProcess(){
       return 1
    fi
    nohup kubectl port-forward --address 127.0.0.1 "svc/hiveserver2" -n "${namespace}" \
-      "${upstream}:10002" >/dev/null 2>&1 &
+      "${upstream}:$(hs2WebUiPort "${namespace}")" >/dev/null 2>&1 &
    pid=$!
    echo "${pid}" > "$(hs2WebUiUpstreamPidFile "${namespace}")"
    sleep 1
@@ -2194,7 +2207,7 @@ function startHs2PortForwardProcess(){
       return 1
    fi
 
-   nohup python3 "${proxy_script}" --listen-port "${lw}" --upstream-port "${upstream}" >/dev/null 2>&1 &
+   nohup python3 "${proxy_script}" --listen-port "${lw}" --upstream-port "${upstream}" --hs2-web-port "$(hs2WebUiPort "${namespace}")" >/dev/null 2>&1 &
    proxy_pid=$!
    echo "${proxy_pid}" > "${proxy_pidfile}"
    sleep 1
@@ -2250,7 +2263,7 @@ function ensureHs2PortForward(){
       echo "HiveServer2 (${namespace}): jdbc/beeline localhost:${lb} · http ${lh} · webui http://127.0.0.1:${lw}/ (proxy pid ${proxy_pid:-?}; pf pid ${pid}; NodePorts ${nb}/${nh}/${nw})"
       return 0
    fi
-   echo "Warning: could not bind HS2 localhost ports ${lb}/${lh}/${lw}. Try: kubectl port-forward svc/hiveserver2 -n ${namespace} ${lb}:10000 ${lh}:10001 ${lw}:10002" >&2
+   echo "Warning: could not bind HS2 localhost ports ${lb}/${lh}/${lw}. Try: kubectl port-forward svc/hiveserver2 -n ${namespace} ${lb}:10000 ${lh}:10001 ${lw}:$(hs2WebUiPort "${namespace}")" >&2
    return 1
 }
 function ensureHs2PortForwardsForActiveProfiles(){
@@ -2670,8 +2683,9 @@ function llapDaemonPortForwardPidFile(){
    local namespace="${1:-llap}"
    echo "$(hiveCtlStateDir)/${namespace}-llap-daemon-portforward.pid"
 }
+# Same number as the container web port so the Host header matches (see llapWebPort).
 function llapDaemonLocalPort(){
-   echo "${HIVECTL_LLAP_DAEMON_LOCAL_PORT:-15002}"
+   echo "${HIVECTL_LLAP_DAEMON_LOCAL_PORT:-$(llapWebPort "${1:-}")}"
 }
 function stopLlapDaemonPortForward(){
    local namespace="${1:-llap}"
@@ -2687,7 +2701,7 @@ function stopLlapDaemonPortForward(){
    fi
    rm -f "${pidfile}"
 }
-# Expose llapdaemon-0 web UI on localhost:15002 (HIVECTL_LLAP_DAEMON_PORT_FORWARD=0 to disable).
+# Expose llapdaemon-0 web UI on localhost:<llapWebPort> (HIVECTL_LLAP_DAEMON_PORT_FORWARD=0 to disable).
 function ensureLlapDaemonPortForward(){
    local namespace="${1:-llap}"
    local port=""
@@ -2708,7 +2722,7 @@ function ensureLlapDaemonPortForward(){
       return 0
    fi
 
-   port="$(llapDaemonLocalPort)"
+   port="$(llapDaemonLocalPort "${namespace}")"
    pidfile="$(llapDaemonPortForwardPidFile "${namespace}")"
    mkdir -p "$(hiveCtlStateDir)"
 
@@ -2736,7 +2750,7 @@ function ensureLlapDaemonPortForward(){
       return 0
    fi
 
-   nohup kubectl port-forward "pod/llapdaemon-0" -n "${namespace}" "${port}:15002" >/dev/null 2>&1 &
+   nohup kubectl port-forward "pod/llapdaemon-0" -n "${namespace}" "${port}:$(llapWebPort "${namespace}")" >/dev/null 2>&1 &
    pid=$!
    echo "${pid}" > "${pidfile}"
    sleep 1
@@ -2745,7 +2759,7 @@ function ensureLlapDaemonPortForward(){
       return 0
    fi
    rm -f "${pidfile}"
-   echo "Warning: could not bind localhost:${port} for LLAP daemon UI. Try: kubectl port-forward pod/llapdaemon-0 -n ${namespace} ${port}:15002" >&2
+   echo "Warning: could not bind localhost:${port} for LLAP daemon UI. Try: kubectl port-forward pod/llapdaemon-0 -n ${namespace} ${port}:$(llapWebPort "${namespace}")" >&2
    return 1
 }
 # Summarize node CPU arch for llap (Hive pods auto-tune hive.llap.io.enabled at bootstrap).

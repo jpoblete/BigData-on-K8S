@@ -16,7 +16,7 @@
 # HiveServer2 NodePorts (binary / http / webui → localhost base+0/+1/+2):
 #   standalone 31000-31002 → 11000-11002 · mini 31010-31012 → 11100-11102
 #   llap 31020-31022 → 11200-11202 · secure 31030-31032 → 11300-11302
-# secure only: NameNode UI 30971 → host 9870 · LLAP daemon UI 31512 → host 15002 (warehouse keeps 30970 and 31501-31504)
+# secure only: NameNode UI 30971 → host 9870 · LLAP daemon UI 31512 → host 31512 (Host header must match the container port) (warehouse keeps 30970 and 31501-31504)
 #
 # Requires Docker Desktop (or similar) with enough RAM/disk for llap (see README).
 
@@ -78,7 +78,7 @@ nodes:
         hostPort: 9870
         protocol: TCP
       - containerPort: 31512
-        hostPort: 15002
+        hostPort: 31512
         protocol: TCP
   - role: worker
   - role: worker

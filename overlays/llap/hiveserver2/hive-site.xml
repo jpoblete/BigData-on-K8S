@@ -203,4 +203,9 @@
          <name>hive.txn.manager</name>
          <value>org.apache.hadoop.hive.ql.lockmgr.DbTxnManager</value>
       </property>
+      <!-- Same number as the webui NodePort: Hive's HttpServer picks the handler from the Host header port. -->
+      <property>
+         <name>hive.server2.webui.port</name>
+         <value>31022</value>
+      </property>
 </configuration>

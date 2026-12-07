@@ -257,7 +257,7 @@
       </property>
       <property>
          <name>hive.llap.daemon.web.port</name>
-         <value>15002</value>
+         <value>31512</value>
       </property>
       <property>
          <name>hive.llap.daemon.output.service.port</name>
@@ -326,5 +326,10 @@
       <property>
          <name>hive.query.history.flush.interval.seconds</name>
          <value>60</value>
+      </property>
+      <!-- Same number as the webui NodePort: Hive's HttpServer picks the handler from the Host header port. -->
+      <property>
+         <name>hive.server2.webui.port</name>
+         <value>31032</value>
       </property>
 </configuration>

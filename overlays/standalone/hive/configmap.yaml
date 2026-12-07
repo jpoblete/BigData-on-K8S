@@ -113,6 +113,11 @@ data:
         <name>hive.compactor.cleaner.threads.num</name>
         <value>5</value>
       </property>
+      <!-- Same number as the webui NodePort: Hive's HttpServer picks the handler from the Host header port. -->
+      <property>
+        <name>hive.server2.webui.port</name>
+        <value>31002</value>
+      </property>
     </configuration>
 
   bash_profile: |

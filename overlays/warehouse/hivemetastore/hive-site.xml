@@ -241,7 +241,7 @@
       </property>
       <property>
          <name>hive.llap.daemon.web.port</name>
-         <value>15002</value>
+         <value>31502</value>
       </property>
       <property>
          <name>hive.llap.daemon.output.service.port</name>
