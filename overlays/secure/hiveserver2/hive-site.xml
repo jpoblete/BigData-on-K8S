@@ -39,6 +39,12 @@
          <name>hive.server2.enable.doAs</name>
          <value>false</value>
       </property>
+      <!-- Exit on a failed start so Kubernetes restarts the container: the two replicas race to create the
+           sys database on a fresh metastore, and an in-process retry can't recover (QueryHistoryService is shut down). -->
+      <property>
+         <name>hive.server2.max.start.attempts</name>
+         <value>1</value>
+      </property>
       <property>
          <name>hive.metastore.execute.setugi</name>
          <value>false</value>
