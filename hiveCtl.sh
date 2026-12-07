@@ -1540,6 +1540,8 @@ function startOverlay(){
          fi
          if [ "${service}" = "lab-health" ]; then
             ensureLabHealthSecret "${namespace}" || return 1
+            # Stateless: re-apply so health.py changes reach every running profile.
+            applyOverlayKustomize "${overlay_path}" || return 1
          fi
          if { [ "${namespace}" = "secure" ] || [ "${namespace}" = "warehouse" ]; } && [ "${service}" = "ranger" ]; then
             ensureRangerSecrets "${namespace}" || return 1
