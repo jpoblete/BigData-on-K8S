@@ -15,7 +15,7 @@ password is only base64-encoded on the wire.
 """
 import base64, collections, datetime as dt, hmac, html, io, json, os, re, socket, struct, subprocess, tarfile
 import threading, time
-import urllib.request
+import http.client, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -89,6 +89,7 @@ EXTRA_UIS = [("Impala", {"app": "impala", "role": "catalogd"}, 25020, "catalogd"
              ("Impala", {"app": "impala", "role": "statestored"}, 25010, "statestored"),
              ("Doris", {"app.doris.ownerreference/name": "doris-be"}, 8040, "BE")]
 POD_UI_LABEL = "lab-health/pod-ui"
+PROXY_BASE = 40000
 
 state = {"started": None, "finished": None, "checks": [], "running": False}
 canaries = collections.OrderedDict((n, collections.deque(maxlen=60)) for n in CANARY_ORDER)
@@ -482,14 +483,61 @@ def canary_loop():
         time.sleep(max(5, CANARY_INTERVAL - (time.time() - started)))
 
 
-def pod_ui_service(pod, port, group, label):
+def pod_ui_service(pod, port, group, label, proxy_port=None):
     # Per-pod NodePort so one specific replica/daemon UI is reachable; nodePort is auto-assigned.
+    # UIs that only answer when the Host header carries their own port go through a lab-health proxy instead.
+    ann = {"lab-health/group": group, "lab-health/label": label, "lab-health/pod": pod}
+    if proxy_port:
+        ann.update({"lab-health/proxy-port": str(proxy_port), "lab-health/backend-port": str(port)})
     return {"apiVersion": "v1", "kind": "Service",
             "metadata": {"name": "ui-%s-%d" % (pod, port), "namespace": NS, "labels": {POD_UI_LABEL: "true"},
-                         "annotations": {"lab-health/group": group, "lab-health/label": label,
-                                         "lab-health/pod": pod}},
-            "spec": {"type": "NodePort", "selector": {"statefulset.kubernetes.io/pod-name": pod},
-                     "ports": [{"name": "ui", "port": port, "targetPort": port}]}}
+                         "annotations": ann},
+            "spec": {"type": "NodePort",
+                     "selector": {"app": "lab-health"} if proxy_port else {"statefulset.kubernetes.io/pod-name": pod},
+                     "ports": [{"name": "ui", "port": port, "targetPort": proxy_port or port}]}}
+
+
+proxies = {}  # local port -> [pod ip, backend port]
+
+
+class UIProxy(BaseHTTPRequestHandler):
+    def forward(self):
+        ip, port = proxies.get(self.server.server_address[1], (None, None))
+        if not ip:
+            return self.send_error(503, "backend pod not known yet")
+        n = int(self.headers.get("Content-Length") or 0)
+        headers = {k: v for k, v in self.headers.items() if k.lower() not in ("host", "connection")}
+        headers["Host"] = "%s:%d" % (ip, port)
+        try:
+            c = http.client.HTTPConnection(ip, port, timeout=60)
+            c.request(self.command, self.path, self.rfile.read(n) if n else None, headers)
+            r = c.getresponse()
+            body = r.read()
+        except Exception as e:
+            return self.send_error(502, str(e)[:200])
+        self.send_response(r.status)
+        for k, v in r.getheaders():
+            if k.lower() in ("transfer-encoding", "connection", "content-length"):
+                continue
+            if k.lower() == "location":
+                v = v.replace("%s:%d" % (ip, port), self.headers.get("Host", ""))
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = forward
+
+    def log_message(self, *a):
+        pass
+
+
+def ensure_proxy(local_port, ip, port):
+    if local_port not in proxies:
+        threading.Thread(target=ThreadingHTTPServer(("0.0.0.0", local_port), UIProxy).serve_forever,
+                         daemon=True).start()
+    proxies[local_port] = [ip, port]
 
 
 def matches(pod, selector):
@@ -497,7 +545,15 @@ def matches(pod, selector):
     return bool(selector) and all(labels.get(k) == v for k, v in selector.items())
 
 
+ui_lock = threading.Lock()
+
+
 def service_links(host):
+    with ui_lock:
+        return reconcile_links(host)
+
+
+def reconcile_links(host):
     """[(group, [(label, url)])]; groups with several front ends get one entry per pod."""
     groups = collections.defaultdict(list)
     try:
@@ -522,23 +578,34 @@ def service_links(host):
                     backends = [q for q in pods if matches(q, s["spec"].get("selector"))]
                     if len(backends) > 1:
                         for q in backends:
-                            wanted[(q["metadata"]["name"], target)] = (group, q["metadata"]["name"])
+                            wanted[(q["metadata"]["name"], target)] = (group, q["metadata"]["name"],
+                                                                       p["nodePort"] == target)
         for group, selector, port, role in EXTRA_UIS:
             if group in groups:
                 for q in pods:
                     if matches(q, selector):
-                        wanted[(q["metadata"]["name"], port)] = (group, "%s: %s" % (role, q["metadata"]["name"]))
+                        wanted[(q["metadata"]["name"], port)] = (group, "%s: %s" % (role, q["metadata"]["name"]),
+                                                                 False)
+        ips = {q["metadata"]["name"]: q["status"].get("podIP") for q in pods}
         existing = {s["metadata"]["name"]: s for s in svcs if POD_UI_LABEL in s["metadata"].get("labels", {})}
-        for (pod, port), (group, label) in sorted(wanted.items()):
+        used = {int(s["metadata"].get("annotations", {}).get("lab-health/proxy-port", 0)) for s in existing.values()}
+        for (pod, port), (group, label, host_bound) in sorted(wanted.items()):
             name = "ui-%s-%d" % (pod, port)
             s = existing.pop(name, None)
             if s is None:
+                proxy_port = None
+                if host_bound:
+                    proxy_port = min(set(range(PROXY_BASE, PROXY_BASE + 1000)) - used)
+                    used.add(proxy_port)
                 rc, out, err = sh(["kubectl", "-n", NS, "create", "-o", "json", "-f", "-"],
-                                  stdin=json.dumps(pod_ui_service(pod, port, group, label)))
+                                  stdin=json.dumps(pod_ui_service(pod, port, group, label, proxy_port)))
                 if rc != 0:
                     groups[group].append(("%s: %s" % (label, err.strip()[:60]), ""))
                     continue
                 s = json.loads(out)
+            proxy_port = s["metadata"].get("annotations", {}).get("lab-health/proxy-port")
+            if proxy_port and ips.get(pod):
+                ensure_proxy(int(proxy_port), ips[pod], port)
             groups[group].append((label, "http://%s:%d/" % (host, s["spec"]["ports"][0]["nodePort"])))
         for name in existing:
             sh(["kubectl", "-n", NS, "delete", "svc", name, "--wait=false"])
@@ -692,4 +759,10 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     threading.Thread(target=loop, daemon=True).start()
     threading.Thread(target=canary_loop, daemon=True).start()
+
+    def ui_loop():
+        while True:
+            service_links("localhost")
+            time.sleep(60)
+    threading.Thread(target=ui_loop, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
