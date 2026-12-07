@@ -256,7 +256,7 @@ data:
     if [ -z "${format_check}" ]; then
       echo "Formatting NameNode"
       if [ "${HDFS_KERBEROS:-0}" = "1" ]; then
-        sudo -u hadoop "${HADOOP_HOME}/bin/hdfs" namenode -format -force -nonInteractive
+        sudo --preserve-env=HADOOP_CLASSPATH -u hadoop "${HADOOP_HOME}/bin/hdfs" namenode -format -force -nonInteractive
       else
         "${HADOOP_HOME}/bin/hdfs" namenode -format -force -nonInteractive
       fi
