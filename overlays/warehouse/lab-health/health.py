@@ -88,6 +88,7 @@ UI_NAMES = {("hue", "http"): "Hue", ("trino", "http"): "Trino", ("ranger", "http
 EXTRA_UIS = [("Impala", {"app": "impala", "role": "catalogd"}, 25020, "catalogd"),
              ("Impala", {"app": "impala", "role": "statestored"}, 25010, "statestored"),
              ("Doris", {"app.doris.ownerreference/name": "doris-be"}, 8040, "BE")]
+MAIN_ROLES = {"Doris": "FE", "Impala": "impalad"}
 POD_UI_LABEL = "lab-health/pod-ui"
 PROXY_BASE = 40000
 
@@ -573,9 +574,12 @@ def reconcile_links(host):
                 key = (s["metadata"]["name"], p.get("name", ""))
                 if key in UI_NAMES or (p.get("name") in ui_ports and p.get("nodePort")):
                     group = UI_NAMES.get(key, "%s (%s)" % key)
-                    groups[group].append(("any (load-balanced)", "http://%s:%d/" % (host, p["nodePort"])))
                     target = p.get("targetPort") if isinstance(p.get("targetPort"), int) else p["port"]
                     backends = [q for q in pods if matches(q, s["spec"].get("selector"))]
+                    label = "any (load-balanced)" if len(backends) != 1 else \
+                        ("%s: %s" % (MAIN_ROLES[group], backends[0]["metadata"]["name"]) if group in MAIN_ROLES
+                         else backends[0]["metadata"]["name"])
+                    groups[group].append((label, "http://%s:%d/" % (host, p["nodePort"])))
                     if len(backends) > 1:
                         for q in backends:
                             wanted[(q["metadata"]["name"], target)] = (group, q["metadata"]["name"],
