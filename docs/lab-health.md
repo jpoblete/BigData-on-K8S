@@ -1,13 +1,16 @@
-# lab-health: health supervisor for the secure and warehouse profiles
+# lab-health: health supervisor for every profile
 
 > Usage Notice: This project is not meant for commercial use without permission and proper credit.
 > Author: j.martinez.poblete@gmail.com
 
-A small Deployment (`lab-health`, `python:3.12-slim` plus `kubectl`) that checks its namespace (`secure` or
-`warehouse`) every 5 minutes, runs test queries every minute, and reports. It never restarts anything. The same code
-runs in both: each run lists the namespace's Services and skips checks and test queries for services it doesn't
-have, so `secure` gets no Trino, Doris, Cassandra, PostgreSQL, or Oracle rows. `overlays/secure/lab-health` reuses
-the `warehouse` files with realm `SECURE.LAB` and its own NodePort.
+A small Deployment (`lab-health`, `python:3.12-slim` plus `kubectl`) that checks its namespace every 5 minutes, runs test queries every minute, and reports. It never restarts anything. The same code
+runs in every profile: each run lists the namespace's Services and skips checks and test queries for services it doesn't
+have, so `secure` gets no Trino, Doris, Cassandra, PostgreSQL, or Oracle rows. `overlays/<profile>/lab-health` reuses
+the `warehouse` files with its own realm and NodePort. `standalone`, `mini` and `llap` set an empty realm, which
+turns off `kinit` and the keytab check; HDFS is checked on `hadoop-0` (one DataNode expected), and `standalone`
+(no HDFS) runs the Hive test query on `hive-0`.
+
+![lab-health console on the warehouse profile](images/lab-health.png)
 
 ## Logging in
 
@@ -15,13 +18,16 @@ the `warehouse` files with realm `SECURE.LAB` and its own NodePort.
 |---------|----------|-----|
 | `warehouse` | `30891` | `http://<node-ip>:30891/` |
 | `secure` | `30892` | `http://<node-ip>:30892/` |
+| `standalone` | `30893` | `http://<node-ip>:30893/` |
+| `mini` | `30894` | `http://<node-ip>:30894/` |
+| `llap` | `30895` | `http://<node-ip>:30895/` |
 
 `<node-ip>` is any cluster node, or the bastion's IP (its HAProxy forwards the NodePort range).
 
 1. **Get the password.** Someone with `kubectl` access to the namespace runs:
 
    ```bash
-   ./hiveCtl.sh get passwd warehouse lab-health     # or: secure
+   ./hiveCtl.sh get passwd warehouse lab-health     # or any other profile
    ```
 
    The value is key `lab-health-password` in Secret `hive-credentials`, generated the first time lab-health

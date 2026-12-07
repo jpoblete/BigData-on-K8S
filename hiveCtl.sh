@@ -3154,18 +3154,18 @@ function startStack(){
       standalone)
          ensureHueSecrets "${namespace}" || return 1
          ensureAdminSecrets "${namespace}" || return 1
-         components=(mysql hive hue)
+         components=(mysql hive hue lab-health)
          ;;
       mini)
          ensureHueSecrets "${namespace}" || return 1
          ensureAdminSecrets "${namespace}" || return 1
-         components=(hadoop mysql hivemetastore hiveserver2 hue)
+         components=(hadoop mysql hivemetastore hiveserver2 hue lab-health)
          ;;
       llap)
          ensureHueSecrets "${namespace}" || return 1
          ensureAdminSecrets "${namespace}" || return 1
          llapNodeArchSummary
-         components=(hadoop mysql zookeeper hivemetastore llapdaemon hiveserver2 hue)
+         components=(hadoop mysql zookeeper hivemetastore llapdaemon hiveserver2 hue lab-health)
          ;;
       secure)
          ensureKrb5Secrets "${namespace}" || return 1
@@ -3236,13 +3236,13 @@ function stopStack(){
 
    case "${namespace}" in
       standalone)
-         components=(hue hive mysql)
+         components=(lab-health hue hive mysql)
          ;;
       mini)
-         components=(hue hiveserver2 hivemetastore mysql hadoop)
+         components=(lab-health hue hiveserver2 hivemetastore mysql hadoop)
          ;;
       llap)
-         components=(hue hiveserver2 llapdaemon hivemetastore zookeeper mysql hadoop)
+         components=(lab-health hue hiveserver2 llapdaemon hivemetastore zookeeper mysql hadoop)
          ;;
       secure)
          components=(lab-health hue spark impala hiveserver2 llapdaemon hivemetastore zookeeper)
@@ -4381,7 +4381,7 @@ function passwdAliasesForOverlay(){
          fi
          ;;
       standalone|llap|mini)
-         echo "mysql-root hive-mysql hue-admin hue-mysql hue-secret-key root hive hadoop beeline admin"
+         echo "mysql-root hive-mysql hue-admin hue-mysql hue-secret-key root hive hadoop beeline admin lab-health"
          ;;
       *)
          return 1

@@ -131,7 +131,7 @@ Problems found and fixed during the run:
   the one-time password list), check:
   - `kubectl get sc bigdata-storage` shows `Retain`, and every PVC is bound to it (`kubectl get pvc -A`).
   - The `start` output listed the passwords once; a second `start` doesn't repeat them.
-  - lab-health pages on `30891` (`warehouse`) and `30892` (`secure`) ask for a login, show web UI links, and
+  - lab-health pages on `30891` (`warehouse`), `30892` (`secure`), `30893` (`standalone`), `30894` (`mini`) and `30895` (`llap`) ask for a login, show web UI links, and
     the test queries turn green within a few minutes (`default.lab_canary` is recreated on the first round).
   - Oracle's RMAN loop writes `/opt/oracle/oradata/backup/backup.log` and the first daily backup completes.
   - Delete the old class once nothing uses it: `kubectl delete sc hive-on-k8s-local-path`.

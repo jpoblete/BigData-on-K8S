@@ -1,0 +1,37 @@
+# Usage Notice: This project is not meant for commercial use without permission and proper credit.
+# Author: j.martinez.poblete@gmail.com
+# Report-only health supervisor for the mini namespace (docs/lab-health.md). Same code as warehouse; an empty
+# REALM turns off the Kerberos parts (kinit, keytab check), and health.py skips what mini does not run.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: mini
+resources:
+  - ../../warehouse/lab-health/rbac.yaml
+  - ../../warehouse/lab-health/deployment.yaml
+patches:
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: lab-health
+        namespace: warehouse
+      spec:
+        template:
+          spec:
+            containers:
+              - name: lab-health
+                env:
+                  - name: REALM
+                    value: ""
+  - patch: |-
+      - op: replace
+        path: /spec/ports/0/nodePort
+        value: 30894
+    target:
+      kind: Service
+      name: lab-health
+configMapGenerator:
+  - name: lab-health
+    files:
+      - health.py=../../warehouse/lab-health/health.py
+#EOF

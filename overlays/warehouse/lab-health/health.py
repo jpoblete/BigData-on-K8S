@@ -20,13 +20,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 NS = os.environ.get("NAMESPACE", "warehouse")
-REALM = os.environ.get("REALM", "WAREHOUSE.LAB")
+REALM = os.environ.get("REALM", "WAREHOUSE.LAB")  # empty on the profiles without Kerberos
 INTERVAL = int(os.environ.get("INTERVAL_SECONDS", "300"))
 SVC = lambda name: "%s.%s.svc.cluster.local" % (name, NS)
 
 TCP_CHECKS = [
     ("kdc", SVC("krb5kdc"), 88), ("zookeeper", SVC("zookeeper"), 2181),
-    ("namenode-rpc", "hadoop-namenode-0." + SVC("hadoop-namenode-headless"), 8020), ("mysql", SVC("mysql"), 3306),
+    ("namenode-rpc", "hadoop-namenode-0." + SVC("hadoop-namenode-headless"), 8020),
+    ("namenode-rpc", SVC("nameservice"), 8020), ("mysql", SVC("mysql"), 3306),
     ("postgres", SVC("postgres"), 5432), ("oracle", SVC("oracle"), 1521), ("cassandra", SVC("cassandra"), 9042),
     ("metastore-0", "hivemetastore-0." + SVC("hivemetastore-headless"), 9083),
     ("metastore-1", "hivemetastore-1." + SVC("hivemetastore-headless"), 9083),
@@ -205,6 +206,8 @@ def parse_keytab(data):
 
 
 def check_keytabs(results, pods):
+    if not REALM:
+        return
     keytabs = {}
     for secret in ("kerberos-keytabs", "doris-keytab"):
         try:
@@ -246,13 +249,20 @@ def check_keytabs(results, pods):
           "; ".join(bad[:10]) if bad else "%d principals match the KDC" % len(principals))
 
 
-def check_hdfs(results):
+def check_hdfs(results, pods):
+    # secure/warehouse: NameNode pod + 3 DataNodes; mini/llap: one hadoop-0 pod runs all of HDFS; standalone: none
+    names = {p["metadata"]["name"] for p in pods}
+    if "hadoop-namenode-0" in names:
+        target, datanodes = ["hadoop-namenode-0", "-c", "hadoop-namenode"], "3"
+    elif "hadoop-0" in names:
+        target, datanodes = ["hadoop-0"], "1"
+    else:
+        return
     script = ('export KRB5CCNAME=/tmp/krb5cc_labhealth; '
-              'kinit -kt /home/hadoop/host-service.keytab hdfs/$(hostname -f)@%s && '
-              '/opt/hadoop/bin/hdfs dfsadmin -safemode get && /opt/hadoop/bin/hdfs dfsadmin -report '
-              '| grep -E "Live datanodes|Missing blocks|corrupt replicas|DFS Used%%" | head -5'
-              % REALM)
-    rc, out, err = kubectl("exec", "hadoop-namenode-0", "-c", "hadoop-namenode", "--", "bash", "-c", script, timeout=120)
+              + ('kinit -kt /home/hadoop/host-service.keytab hdfs/$(hostname -f)@%s && ' % REALM if REALM else '')
+              + '/opt/hadoop/bin/hdfs dfsadmin -safemode get && /opt/hadoop/bin/hdfs dfsadmin -report '
+              '| grep -E "Live datanodes|Missing blocks|corrupt replicas|DFS Used%" | head -5')
+    rc, out, err = kubectl("exec", *target, "--", "bash", "-c", script, timeout=120)
     if rc:
         check(results, "hdfs", "report", "crit", (err or out).strip()[-200:])
         return
@@ -261,7 +271,7 @@ def check_hdfs(results):
     safemode = "ON" in out.split("\n")[0]
     missing, corrupt = get("Missing blocks"), get("Blocks with corrupt replicas")
     used = get("DFS Used%")
-    status = "crit" if safemode or missing not in ("0", "?") else ("warn" if live != "3" else "ok")
+    status = "crit" if safemode or missing not in ("0", "?") else ("warn" if live != datanodes else "ok")
     check(results, "hdfs", "namenode", status, "safemode %s, live datanodes %s, missing blocks %s, corrupt %s, used %s"
           % ("ON" if safemode else "off", live, missing, corrupt, used))
 
@@ -335,7 +345,7 @@ def run_once():
         pods = []
         check(results, "pods", "list", "crit", str(e)[:200])
     for fn, args in ((check_pods, (results, pods)), (check_endpoints, (results,)), (check_keytabs, (results, pods)),
-                     (check_hdfs, (results,)), (check_disks, (results, pods)), (check_logs, (results, pods))):
+                     (check_hdfs, (results, pods)), (check_disks, (results, pods)), (check_logs, (results, pods))):
         try:
             fn(*args)
         except Exception as e:
@@ -366,14 +376,15 @@ def record(name, ok, ms, detail):
 
 
 def beeline_canaries(setup, active):
-    """Run the HiveServer2-protocol canaries in one exec on hiveserver2-0, as hive (host keytab)."""
+    """Run the HiveServer2-protocol canaries in one exec on the HiveServer2 pod, as hive (host keytab if Kerberos)."""
     urls = collections.OrderedDict((n, u) for n, u in HIVE_URLS.items() if n in active)
     if "Hive" not in urls:
         return
     sql = "SELECT count(*) FROM %s" % CANARY_TABLE
+    pod = "hiveserver2-0" if kubectl("get", "pod", "hiveserver2-0")[0] == 0 else "hive-0"  # standalone: hive-0
     lines = ["export KRB5CCNAME=/tmp/krb5cc_labhealth",
-             'kinit -kt /home/hive/host-service.keytab "hive/$(hostname -f)@%s" || exit 9' % REALM,
-             'bl(){ script -qec "beeline -u \\"$1\\" --silent=true --outputformat=csv2 --showHeader=false -e \\"$2\\"" '
+             'kinit -kt /home/hive/host-service.keytab "hive/$(hostname -f)@%s" || exit 9' % REALM if REALM else ":",
+             'bl(){ script -qec "beeline -u \\"$1\\" -n hive --silent=true --outputformat=csv2 --showHeader=false -e \\"$2\\"" '
              '/dev/null </dev/null 2>&1 | tr -d "\\r" | grep -v "^$" | tail -4; }']
     if setup:
         lines += ['bl "$BEELINE_URL" "CREATE EXTERNAL TABLE IF NOT EXISTS %s (id INT) STORED AS PARQUET" >/dev/null'
@@ -385,11 +396,11 @@ def beeline_canaries(setup, active):
     for name, url in urls.items():
         lines += ['s=$(date +%s%3N); out=$(bl "' + url + '" "' + sql + '"); e=$(date +%s%3N)',
                   'echo "@@' + name + '|$((e - s))"; echo "$out"']
-    rc, out, err = sh(["kubectl", "-n", NS, "exec", "-i", "hiveserver2-0", "--", "bash", "-s"],
+    rc, out, err = sh(["kubectl", "-n", NS, "exec", "-i", pod, "--", "bash", "-s"],
                       timeout=CANARY_INTERVAL * 3, stdin="\n".join(lines) + "\n")
     if rc == 9 or "@@" not in out:
         for name in urls:
-            record(name, False, 0, "kinit or exec on hiveserver2-0 failed: " + (err or out).strip()[-200:])
+            record(name, False, 0, "kinit or exec on %s failed: " % pod + (err or out).strip()[-200:])
         return
     for block in out.split("@@")[1:]:
         head, _, body = block.partition("\n")
