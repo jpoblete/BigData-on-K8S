@@ -138,6 +138,8 @@ def check_pods(results, pods):
         if st.get("phase") not in ("Running", "Succeeded"):
             check(results, "pods", name, "crit", "phase %s" % st.get("phase"))
             continue
+        if st.get("phase") == "Succeeded":
+            continue  # finished Job pods: their containers are never "ready"
         for cs in st.get("containerStatuses", []):
             waiting = cs.get("state", {}).get("waiting", {}).get("reason")
             last = cs.get("lastState", {}).get("terminated", {})

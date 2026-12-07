@@ -270,21 +270,22 @@ data:
     if ! timeout 900 bash -c 'until /hadoop/hdfs-ready-nn.sh; do sleep 5; done'; then
       showLogs namenode; exit 1
     fi
-    if [ -z "${format_check}" ]; then
-      kinitHdfsIfNeeded "$(hostname -f)"
+    # sudo resets PATH, so call hdfs by full path.
+    function hdfsCli(){
       if [ "${HDFS_KERBEROS:-0}" = "1" ]; then
-        sudo -u hadoop hdfs dfs -mkdir -p /tmp/hive /users/hive /users/admin /users/hadoop /warehouse/tablespace/managed/hive /warehouse/tablespace/external/hive
-        sudo -u hadoop hdfs dfs -chmod 777 / /tmp
-        sudo -u hadoop hdfs dfs -chown -R hive:supergroup /tmp/hive /users/hive /warehouse
-        sudo -u hadoop hdfs dfs -chown admin:supergroup /users/admin
-        sudo -u hadoop hdfs dfs -chown hadoop:supergroup /users/hadoop
+        sudo -u hadoop "${HADOOP_HOME}/bin/hdfs" "$@"
       else
-        hdfs dfs -mkdir -p /tmp/hive /users/hive /users/admin /users/hadoop /warehouse/tablespace/managed/hive /warehouse/tablespace/external/hive
-        hdfs dfs -chmod 777 / /tmp
-        hdfs dfs -chown -R hive:supergroup /tmp/hive /users/hive /warehouse
-        hdfs dfs -chown admin:supergroup /users/admin
-        hdfs dfs -chown hadoop:supergroup /users/hadoop
+        "${HADOOP_HOME}/bin/hdfs" "$@"
       fi
+    }
+    kinitHdfsIfNeeded "$(hostname -f)"
+    # Not only after a format: a crash between format and here must not leave the base dirs missing.
+    if [ -z "${format_check}" ] || ! hdfsCli dfs -test -d /users/hadoop; then
+      hdfsCli dfs -mkdir -p /tmp/hive /users/hive /users/admin /users/hadoop /warehouse/tablespace/managed/hive /warehouse/tablespace/external/hive
+      hdfsCli dfs -chmod 777 / /tmp
+      hdfsCli dfs -chown -R hive:supergroup /tmp/hive /users/hive /warehouse
+      hdfsCli dfs -chown admin:supergroup /users/admin
+      hdfsCli dfs -chown hadoop:supergroup /users/hadoop
     fi
     function stopDaemons(){
       for daemon in "hdfs secondarynamenode" "hdfs namenode"; do
