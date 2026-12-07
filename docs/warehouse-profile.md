@@ -5,6 +5,10 @@
 
 The `warehouse` profile is a Kerberos-secured data warehouse in the `warehouse` namespace, realm `WAREHOUSE.LAB`. It builds on the [`secure`](secure-profile.md) Hive stack and adds **Cassandra**, **Trino**, and **Impala**, all queryable from **Hue**. **Apache Doris** (1 FE, 3 BE) starts and stops with the profile (`HIVECTL_WAREHOUSE_DORIS=0` skips it); see [doris-evaluation.md](doris-evaluation.md). Ranger authorizes HiveServer2 (service `warehouse_hive`; users not named in a policy are denied) and HDFS on the NameNode; see [secure-ranger.md](secure-ranger.md#done-in-warehouse).
 
+> **Entry point:** open the [lab-health](lab-health.md) console at `http://<node-ip>:30891/` (user `admin`,
+> `./hiveCtl.sh get passwd warehouse lab-health`). It tests every engine and catalog each minute and links to every
+> web UI, one per pod where there are several.
+
 > **Resource warning:** `warehouse` is memory heavy. It requests ~7 CPU and ~31 GiB RAM (limits ~67 GiB) and uses ~20.6 GiB at idle. Run it on a real cluster with 48 GiB+ of Kubernetes memory for meaningful testing; it does not fit a kind / Docker Desktop lab on a laptop. In our tests the `llap` profile runs fine on kind. Full sizing: [README hardware requirements](setup.md#hardware-requirements).
 
 ## Components

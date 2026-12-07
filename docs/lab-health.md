@@ -49,8 +49,11 @@ access control. `/healthz` stays open (no login) for probes.
 ## Page
 
 - **Layout:** status tiles (critical, warnings, ok), links to every NodePort web UI (Doris, HDFS NameNode,
-  HiveServer2, Hue, LLAP daemon, Ranger, Spark History, Trino; found from the Services, so new ones show up by
-  themselves), the test queries with a history strip of the last hour, then the checks. Refreshes every 30 s.
+  HiveServer2, Hue, Impala, LLAP daemon, Ranger, Spark History, Trino; found from the Services, so new ones show up
+  by themselves), the test queries with a history strip of the last hour, then the checks. Refreshes every 30 s.
+- **One link per front end:** a UI with several pods behind it gets a ▾ menu: "any (load-balanced)" plus one entry
+  per pod (HiveServer2, LLAP, `impalad`). Impala also lists `catalogd` and `statestored`, Doris its FE and every BE.
+  A UI with a single pod is labeled with that pod (`FE: doris-fe-0`).
   The web UIs have their own logins: `./hiveCtl.sh list passwd <profile>` shows which password belongs to which UI.
 - **JSON:** `/api/status` (checks plus test query history). **Pod logs:** `/logs?pod=hue-0&tail=200` (optional `container=`, `since=1h`).
   **All logs:** `/logs/bundle?since=1h` downloads a tar.gz with every container's logs.
@@ -89,7 +92,9 @@ Every minute (`CANARY_INTERVAL_SECONDS`), one count per engine; red on error, or
 | Hive, Impala, Spark SQL | `SELECT count(*) FROM default.lab_canary` through Beeline in `hiveserver2-0` (Kerberos, one exec for all three) |
 | Trino: hive, MySQL, PostgreSQL, Oracle | `default.lab_canary`, and `bigdata.sample_customers` in each database catalog (expects 3) |
 | Trino: Cassandra | `system_schema.keyspaces` (expects at least one row) |
-| Doris: hive | `` hive.`default`.lab_canary `` as Doris `root` (runs `REFRESH DATABASE` once if the table is new to Doris) |
+| Trino: Iceberg | `iceberg.default.lab_canary_iceberg` (expects 3; created and filled through Trino if missing) |
+| Doris: hive, Iceberg | `` hive.`default`.lab_canary `` and `` iceberg.`default`.lab_canary_iceberg `` as Doris `root` (runs `REFRESH DATABASE` once if the table is new to Doris) |
+| Doris: MySQL, PostgreSQL, Oracle | `bigdata.sample_customers` in each JDBC catalog (expects 3; Doris has no Cassandra catalog) |
 
 On `secure`, only Hive, Impala, and Spark SQL run. With the Ranger Hive plugin on, the Hive canary works because it
 runs as `hive`, which the lab policies allow.
@@ -97,9 +102,32 @@ runs as `hive`, which the lab policies allow.
 `default.lab_canary` is an external Parquet table with three rows. lab-health creates it on start if it's missing
 and leaves it in place.
 
+## Per-pod web UIs: how and caveats
+
+A NodePort Service balances across its pods, so lab-health creates one NodePort Service per pod, `ui-<pod>-<port>`
+(label `lab-health/pod-ui=true`, nodePort auto-assigned), and deletes it when the pod is gone. Caveats:
+
+- **Ports change.** Auto-assigned nodePorts are kept while the Service lives, but a recreated Service (pod
+  renamed, Service deleted) gets a new one. Bookmark the lab-health page, not the per-pod port.
+- **HiveServer2 and LLAP go through lab-health.** Their Jetty UIs only answer when the `Host` header carries their
+  own port (`No handler found for port`, HTTP 500), which is why their main NodePort equals the container port. Their
+  per-pod Services point at the lab-health pod (ports 40000+), which forwards to the pod with the `Host` header
+  rewritten. A lab-health restart breaks these links for up to a minute; large pages are buffered in memory.
+- **Shared NodePort range.** Each pod UI takes one port from the cluster's NodePort range (30000–32767 by default);
+  `warehouse` uses about 12.
+- **The page refresh closes an open menu** (every 30 s).
+- **Trino workers** have no useful web UI and are not listed; Spark executors are short-lived and not listed.
+- **Created outside kustomize.** `./hiveCtl.sh stop <profile> lab-health` (and a full profile stop) deletes them;
+  if lab-health is removed another way, run `kubectl delete svc -l lab-health/pod-ui=true -n <profile>`.
+
+## Updating
+
+`./hiveCtl.sh start <profile> lab-health` re-applies lab-health even when it's running, so `health.py` changes reach
+every profile. Changes apply only to profiles that are started again.
+
 ## Permissions
 
-Role `lab-health`: read pods, logs, PVCs, events, and Services; `pods/exec` (for `kadmin.local` on `krb5kdc-0`,
+Role `lab-health`: read pods, logs, PVCs, events, and Services; create and delete Services (per-pod web UIs); `pods/exec` (for `kadmin.local` on `krb5kdc-0`,
 `hdfs dfsadmin` on `hadoop-namenode-0`, `df`, Beeline on `hiveserver2-0`, and `mysql` on `doris-fe-0`); and `get`
 on the two keytab Secrets only. The page and Doris root passwords arrive as environment variables. `pods/exec` is broad (it can run anything
 in any pod of the namespace), which is acceptable for a lab, not for production.

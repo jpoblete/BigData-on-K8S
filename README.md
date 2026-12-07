@@ -2,6 +2,10 @@
 
 > `hiveCtl.sh` manages the full lab stack (Hive, HDFS, Ranger, Kerberos, Cassandra, Trino, Impala, Hue), not only Hive.
 
+> **Start here: the [lab health console](#lab-health-console)** is the suggested entry point to a running lab. One
+> page shows whether every engine answers a query and links to every web UI, including each HiveServer2, LLAP,
+> Impala, and Doris pod. Warehouse `http://<node-ip>:30891/`, secure `:30892`, user `admin`.
+
 ![Hue's Trino editor on the warehouse profile running MATCH_RECOGNIZE over a Cassandra table](docs/images/hue-trino-cassandra-match-recognize.png)
 
 *Hue's Trino editor on the `warehouse` profile: `MATCH_RECOGNIZE` over the Cassandra table `cassandra.demo.sensor_readings` finds a sensor's overheating episode ([sample](samples/trino/cassandra-sensor-showcase.sql)).*
@@ -46,7 +50,7 @@ The manifests intentionally complete the images at pod startup by installing sma
 The **`warehouse`** profile runs Hive, Trino, Impala, Spark, and Apache Doris on one Kerberized Hive Metastore and
 HDFS, so every engine sees the same tables, and each has an editor in Hue. Spark and Impala also run in `secure`.
 
-- **Lab health console** (every profile): one password-protected page with a test query per engine every minute, checks on pods, keytabs, HDFS, disks, and logs, and a link to every web UI (Hue, Trino, Doris, Ranger, NameNode, Spark History, HiveServer2, LLAP). Warehouse `http://<node-ip>:30891/`, secure `:30892`, standalone `:30893`, mini `:30894`, llap `:30895`, user `admin`, password from `./hiveCtl.sh get passwd <profile> lab-health`. [How to log in](#lab-health-console) · [Details](docs/lab-health.md)
+- **Lab health console** (every profile): one password-protected page with a test query per engine every minute, checks on pods, keytabs, HDFS, disks, and logs, and a link to every web UI (Hue, Trino, Doris, Ranger, NameNode, Spark History, HiveServer2, LLAP, Impala), with one link per pod where there are several. Warehouse `http://<node-ip>:30891/`, secure `:30892`, standalone `:30893`, mini `:30894`, llap `:30895`, user `admin`, password from `./hiveCtl.sh get passwd <profile> lab-health`. [How to log in](#lab-health-console) · [Details](docs/lab-health.md)
 - **Apache Doris 4.1.5** reads and writes Hive and Iceberg tables, reads MySQL, PostgreSQL, and Oracle (no Cassandra catalog), with per-user Doris accounts in Hue (no password prompt; Hue reads them from a Secret). [Doris runbook](docs/doris-evaluation.md)
 - **Trino 484** queries the lake (`hive`, `iceberg`), Cassandra, MySQL, PostgreSQL, and Oracle. [Database catalogs](docs/trino-database-catalogs.md) · [Iceberg runbook](docs/trino-iceberg-runbook.md)
 - **Impala 4.5.3** next to the DataNodes, patched for the Hive 4 metastore. [Impala](docs/warehouse-profile.md#impala)
@@ -82,10 +86,14 @@ Kubernetes **namespace = profile name**. Run one profile at a time on a local la
 
 ## Lab health console
 
-**Start here after `./hiveCtl.sh start <profile>`.** One page shows whether the whole stack is healthy:
-critical/warning/ok counts, a test query per engine every minute (Hive, Impala, Spark SQL, Trino, Doris), checks on
+**Start here after `./hiveCtl.sh start <profile>`, and bookmark it instead of individual UI ports.** One page shows
+whether the whole stack is healthy: critical/warning/ok counts, a test query per engine every minute (Hive, Impala,
+Spark SQL; Trino and Doris against Hive, Iceberg, MySQL, PostgreSQL, Oracle, and Trino against Cassandra), checks on
 pods, Kerberos keytabs, HDFS, disks and logs, and a link to every web UI (Hue, Trino, Doris, Ranger, HDFS NameNode,
-Spark History, HiveServer2, LLAP). Each profile shows only what it runs.
+Spark History, HiveServer2, LLAP, Impala). UIs with several pods get a ▾ menu with one link per pod (each
+HiveServer2, LLAP daemon, `impalad`, Impala `catalogd`/`statestored`, Doris FE and BEs). Each profile shows only what
+it runs. Per-pod ports are assigned at runtime and can change: see
+[caveats](docs/lab-health.md#per-pod-web-uis-how-and-caveats).
 
 ![lab-health console on the warehouse profile: summary counts, test queries per engine, web UI links, and checks](docs/images/lab-health.png)
 

@@ -1691,6 +1691,10 @@ function stopOverlay(){
       stopRangerPortForward "${namespace}"
       kubectl delete job ranger-mysql-init -n "${namespace}" --ignore-not-found --wait=false || return 1
    fi
+   if [ "${service}" = "lab-health" ]; then
+      # Per-pod web UI Services that lab-health created at runtime.
+      kubectl delete svc -l lab-health/pod-ui=true -n "${namespace}" --ignore-not-found --wait=false || return 1
+   fi
    resources="$(kubectlNames sts,deploy,pods,cm,svc -n "${namespace}" --selector="app=${service}")" || return 1
    # Not forced: each pod gets its termination grace period to shut its services down cleanly
    for resource in ${resources}; do
