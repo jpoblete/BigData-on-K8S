@@ -4315,6 +4315,30 @@ function passwdSecretKeyForAlias(){
       *) return 1 ;;
    esac
 }
+# What a passwd alias is used for.
+function passwdDescForAlias(){
+   case "${1:-}" in
+      mysql-root) echo "MySQL root" ;;
+      hive-mysql) echo "MySQL user for the Hive metastore schema" ;;
+      hue-admin) echo "Hue UI login (user admin)" ;;
+      hue-mysql) echo "MySQL user for the Hue database" ;;
+      hue-secret-key) echo "Hue Django secret key (not a login)" ;;
+      ranger-admin) echo "Ranger UI login (user admin)" ;;
+      ranger-db) echo "MySQL user rangeradmin (Ranger schema)" ;;
+      krb5-master) echo "Kerberos KDC database master key" ;;
+      krb5-kadmin) echo "Kerberos kadmin principal" ;;
+      root) echo "Linux root in the Hadoop pods" ;;
+      hive) echo "Linux/JDBC user hive" ;;
+      hadoop) echo "Linux user hadoop in the Hadoop pods" ;;
+      beeline) echo "Beeline JDBC login (same as hive)" ;;
+      admin) echo "Linux/HDFS superuser admin (not Hue or Ranger)" ;;
+      lab-health) echo "lab-health status page login (user admin)" ;;
+      doris-root) echo "Doris root" ;;
+      doris-admin) echo "Doris admin" ;;
+      doris-user-*) echo "Doris user ${1#doris-user-}" ;;
+      *) echo "-" ;;
+   esac
+}
 # passwd aliases applicable to an overlay profile (may not exist in Secret until ensure* runs).
 function passwdAliasesForOverlay(){
    local overlay="$1"
@@ -4345,26 +4369,10 @@ function listPasswd(){
       echo ""
       printf "%-16s %-28s %s\n" "ALIAS" "SECRET_KEY" "DESCRIPTION"
       printf "%-16s %-28s %s\n" "-----" "----------" "-----------"
-      while read -r alias key desc; do
-         [ -n "${alias}" ] || continue
-         printf "%-16s %-28s %s\n" "${alias}" "${key}" "${desc}"
-      done <<'EOF'
-mysql-root mysql-root-password MySQL root
-hive-mysql hive-metastore-password MySQL hive metastore user
-hue-admin hue-admin-password Hue UI user admin
-hue-mysql hue-mysql-password Hue MySQL user
-hue-secret-key hue-secret-key Hue Django secret (not a login password)
-ranger-admin ranger-admin-password Ranger UI user admin
-ranger-db ranger-db-password MySQL rangeradmin (Ranger schema)
-krb5-master krb5-master-password KDC database master (secure)
-krb5-kadmin krb5-kadmin-password kadmin principal (secure)
-root root-password Lab bootstrap root slot
-hive hive-password Lab Hive service / JDBC material
-hadoop hadoop-password Lab Hadoop service material
-beeline beeline-password Beeline JDBC (often same as hive at create)
-admin admin-password Lab admin slot (not the Hue or Ranger UI login)
-lab-health lab-health-password lab-health status page user admin (secure, warehouse)
-EOF
+      for alias in mysql-root hive-mysql hue-admin hue-mysql hue-secret-key ranger-admin ranger-db krb5-master \
+                   krb5-kadmin root hive hadoop beeline admin lab-health doris-root doris-admin; do
+         printf "%-16s %-28s %s\n" "${alias}" "$(passwdSecretKeyForAlias "${alias}")" "$(passwdDescForAlias "${alias}")"
+      done
       echo ""
       echo "Profiles:"
       echo "  secure, warehouse: mysql-root hive-mysql hue-admin hue-mysql hue-secret-key ranger-admin ranger-db krb5-master krb5-kadmin root hive hadoop beeline admin"
@@ -4385,7 +4393,7 @@ EOF
    fi
 
    echo "Password aliases in hive-credentials (namespace ${overlay}):"
-   printf "%-16s %-28s %s\n" "ALIAS" "SECRET_KEY" "IN_SECRET"
+   printf "%-16s %-28s %-10s %s\n" "ALIAS" "SECRET_KEY" "IN_SECRET" "USED FOR"
    for alias in $(passwdAliasesForOverlay "${overlay}"); do
       key="$(passwdSecretKeyForAlias "${alias}")" || continue
       present="$(kubectl get secret hive-credentials -n "${overlay}" -o "jsonpath={.data.${key}}" 2>/dev/null)"
@@ -4394,7 +4402,7 @@ EOF
       else
          present="no"
       fi
-      printf "%-16s %-28s %s\n" "${alias}" "${key}" "${present}"
+      printf "%-16s %-28s %-10s %s\n" "${alias}" "${key}" "${present}" "$(passwdDescForAlias "${alias}")"
    done
 }
 # After the first successful start in a namespace, print every password once for the admin to save.
@@ -4413,12 +4421,12 @@ function showPasswordsOnce(){
    [ -n "${shown}" ] && return 0
 
    local rows=""
-   rows="$(printf "%-16s %-28s %s\n" "ALIAS" "SECRET_KEY" "VALUE"
+   rows="$(printf "%-16s %-28s %-34s %s\n" "ALIAS" "SECRET_KEY" "VALUE" "USED FOR"
    for alias in $(passwdAliasesForOverlay "${overlay}"); do
       key="$(passwdSecretKeyForAlias "${alias}")" || continue
       value="$(kubectl get secret hive-credentials -n "${overlay}" -o "jsonpath={.data.${key}}" 2>/dev/null | base64 -d 2>/dev/null)"
       [ -n "${value}" ] || continue
-      printf "%-16s %-28s %s\n" "${alias}" "${key}" "${value}"
+      printf "%-16s %-28s %-34s %s\n" "${alias}" "${key}" "${value}" "$(passwdDescForAlias "${alias}")"
    done)"
    echo ""
    banner "Passwords for namespace ${overlay} (shown once)" "$(maxLineWidth "${rows}")"
