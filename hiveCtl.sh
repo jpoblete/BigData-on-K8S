@@ -526,7 +526,7 @@ function ensureKerberosKeytabSecret(){
          return 0
       fi
    fi
-   waitForReady "${namespace}" "krb5kdc" || return 1
+   waitForReady "${namespace}" "krb5kdc" >/dev/null || return 1
    waitForLabKeytabs "${namespace}" || return 1
    if ! kubectl exec -n "${namespace}" krb5kdc-0 -- test -f /var/lib/krb5kdc/keytabs/.lab-host-keytabs-v3 2>/dev/null; then
       echo "Waiting for host keytabs on krb5kdc (.lab-host-keytabs-v3) ..."
@@ -565,15 +565,15 @@ function ensureImpalaKeytabs(){
 
    realm="$(echo "${namespace}" | tr '[:lower:]' '[:upper:]').LAB"
    svc_principal="impala/impala.${namespace}.svc.cluster.local@${realm}"
-   waitForReady "${namespace}" "krb5kdc" || return 1
-   if kubectl exec -n "${namespace}" krb5kdc-0 -- sh -c "for i in 0 1 2; do klist -kt ${keytab_dir}/impalad-\$i.keytab 2>/dev/null | grep -q '${svc_principal}' || exit 1; done" \
+   waitForReady "${namespace}" "krb5kdc" >/dev/null || return 1
+   if kubectl exec -n "${namespace}" krb5kdc-0 -- sh -c "for i in 0 1 2; do klist -kt ${keytab_dir}/impalad-\$i.keytab 2>/dev/null | grep -q '${svc_principal}' || exit 1; done" 2>/dev/null \
       && [ -n "$(kubectl get secret kerberos-keytabs -n "${namespace}" -o jsonpath='{.data.impalad-0\.keytab}' 2>/dev/null)" ]; then
       return 0
    fi
    if ! kubectl exec -n "${namespace}" krb5kdc-0 -- test -f "${keytab_dir}/impalad-0.keytab" 2>/dev/null; then
       echo "Adding Impala principals to the ${namespace} KDC ..."
       applyOverlayKustomize "./overlays/${namespace}/krb5kdc/" >/dev/null || return 1
-      waitForReady "${namespace}" "krb5kdc" || return 1
+      waitForReady "${namespace}" "krb5kdc" >/dev/null || return 1
       until kubectl exec -n "${namespace}" krb5kdc-0 -- grep -q '|impalad-0$' /config/secure-lab-hosts.list 2>/dev/null; do
          attempt=$((attempt + 1))
          if [ "${attempt}" -ge 60 ]; then
@@ -609,7 +609,7 @@ function ensureSparkKeytabs(){
       fi
    done
    [ "${missing}" = "1" ] || return 0
-   waitForReady "${namespace}" "krb5kdc" || return 1
+   waitForReady "${namespace}" "krb5kdc" >/dev/null || return 1
    if ! kubectl exec -n "${namespace}" krb5kdc-0 -- test -f /var/lib/krb5kdc/keytabs/spark-thrift-0.keytab 2>/dev/null; then
       echo "Adding Spark principals to the ${namespace} KDC ..."
       applyOverlayKustomize "./overlays/${namespace}/krb5kdc/" >/dev/null || return 1
@@ -695,7 +695,7 @@ function ensureDorisKeytab(){
    fi
    realm="$(echo "${namespace}" | tr '[:lower:]' '[:upper:]').LAB"
    principal="doris/doris.${namespace}.svc.cluster.local@${realm}"
-   waitForReady "${namespace}" "krb5kdc" || return 1
+   waitForReady "${namespace}" "krb5kdc" >/dev/null || return 1
    echo "Adding ${principal} (Secret doris-keytab) ..."
    kubectl exec -n "${namespace}" krb5kdc-0 -- kadmin.local -q "addprinc -randkey ${principal}" >/dev/null 2>&1 || true
    if ! kubectl exec -n "${namespace}" krb5kdc-0 -- test -f "${keytab}" 2>/dev/null; then
@@ -722,7 +722,7 @@ function ensureRangerSpnegoKeytab(){
    fi
    realm="$(echo "${namespace}" | tr '[:lower:]' '[:upper:]').LAB"
    principals="HTTP/ranger.${namespace}.svc.cluster.local@${realm} HTTP/ranger-0.ranger-headless.${namespace}.svc.cluster.local@${realm}"
-   waitForReady "${namespace}" "krb5kdc" || return 1
+   waitForReady "${namespace}" "krb5kdc" >/dev/null || return 1
    echo "Adding Ranger SPNEGO principals (Secret ranger-spnego-keytab) ..."
    for p in ${principals}; do
       kubectl exec -n "${namespace}" krb5kdc-0 -- kadmin.local -q "addprinc -randkey ${p}" >/dev/null 2>&1 || true
@@ -3153,7 +3153,7 @@ function startStack(){
    for component in "${components[@]}"; do
       startOverlay "${namespace}_${component}" || return 1
    done
-   ensureProfileUiPortForwards "${namespace}" || true
+   ensureProfileUiPortForwards "${namespace}" >/dev/null || true
 }
 # Refresh Hue port-forwards for every profile that still has hue-0 (avoids stale single-port 8888).
 function ensureHuePortForwardsForActiveProfiles(){
@@ -5200,6 +5200,7 @@ main(){
              startOverlay "$2_$3" || exit 1
           fi
           showPasswordsOnce "$2"
+          activeOverlays show
           ;;
         stop)
           [[ -z "${2:-}" ]] && help && exit 1
