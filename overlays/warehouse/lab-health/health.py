@@ -84,6 +84,11 @@ UI_NAMES = {("hue", "http"): "Hue", ("trino", "http"): "Trino", ("ranger", "http
             ("hadoop-namenode-ui", "http"): "HDFS NameNode", ("spark-history", "http"): "Spark History",
             ("hiveserver2", "webui"): "HiveServer2", ("llapdaemon", "web"): "LLAP daemon",
             ("doris-fe-service", "http-port"): "Doris", ("impala-webui", "webui"): "Impala"}
+# Daemon UIs with no NodePort of their own, listed under an existing UI group: (group, selector, port, role).
+EXTRA_UIS = [("Impala", {"app": "impala", "role": "catalogd"}, 25020, "catalogd"),
+             ("Impala", {"app": "impala", "role": "statestored"}, 25010, "statestored"),
+             ("Doris", {"app.doris.ownerreference/name": "doris-be"}, 8040, "BE")]
+POD_UI_LABEL = "lab-health/pod-ui"
 
 state = {"started": None, "finished": None, "checks": [], "running": False}
 canaries = collections.OrderedDict((n, collections.deque(maxlen=60)) for n in CANARY_ORDER)
@@ -477,11 +482,32 @@ def canary_loop():
         time.sleep(max(5, CANARY_INTERVAL - (time.time() - started)))
 
 
+def pod_ui_service(pod, port, group, label):
+    # Per-pod NodePort so one specific replica/daemon UI is reachable; nodePort is auto-assigned.
+    return {"apiVersion": "v1", "kind": "Service",
+            "metadata": {"name": "ui-%s-%d" % (pod, port), "namespace": NS, "labels": {POD_UI_LABEL: "true"},
+                         "annotations": {"lab-health/group": group, "lab-health/label": label,
+                                         "lab-health/pod": pod}},
+            "spec": {"type": "NodePort", "selector": {"statefulset.kubernetes.io/pod-name": pod},
+                     "ports": [{"name": "ui", "port": port, "targetPort": port}]}}
+
+
+def matches(pod, selector):
+    labels = pod["metadata"].get("labels", {})
+    return bool(selector) and all(labels.get(k) == v for k, v in selector.items())
+
+
 def service_links(host):
-    links = []
+    """[(group, [(label, url)])]; groups with several front ends get one entry per pod."""
+    groups = collections.defaultdict(list)
     try:
-        for s in kjson("get", "svc")["items"]:
-            if s["spec"].get("type") != "NodePort" or s["metadata"]["name"] == "lab-health":
+        svcs = kjson("get", "svc")["items"]
+        pods = [p for p in kjson("get", "pods")["items"] if p["status"].get("phase") == "Running"
+                and "statefulset.kubernetes.io/pod-name" in p["metadata"].get("labels", {})]
+        wanted = {}
+        for s in svcs:
+            if s["spec"].get("type") != "NodePort" or s["metadata"]["name"] == "lab-health" \
+                    or POD_UI_LABEL in s["metadata"].get("labels", {}):
                 continue
             ports = s["spec"]["ports"]
             names = {p.get("name") for p in ports}
@@ -490,10 +516,35 @@ def service_links(host):
             for p in ports:
                 key = (s["metadata"]["name"], p.get("name", ""))
                 if key in UI_NAMES or (p.get("name") in ui_ports and p.get("nodePort")):
-                    links.append((UI_NAMES.get(key, "%s (%s)" % key), "http://%s:%d/" % (host, p["nodePort"])))
+                    group = UI_NAMES.get(key, "%s (%s)" % key)
+                    groups[group].append(("any (load-balanced)", "http://%s:%d/" % (host, p["nodePort"])))
+                    target = p.get("targetPort") if isinstance(p.get("targetPort"), int) else p["port"]
+                    backends = [q for q in pods if matches(q, s["spec"].get("selector"))]
+                    if len(backends) > 1:
+                        for q in backends:
+                            wanted[(q["metadata"]["name"], target)] = (group, q["metadata"]["name"])
+        for group, selector, port, role in EXTRA_UIS:
+            if group in groups:
+                for q in pods:
+                    if matches(q, selector):
+                        wanted[(q["metadata"]["name"], port)] = (group, "%s: %s" % (role, q["metadata"]["name"]))
+        existing = {s["metadata"]["name"]: s for s in svcs if POD_UI_LABEL in s["metadata"].get("labels", {})}
+        for (pod, port), (group, label) in sorted(wanted.items()):
+            name = "ui-%s-%d" % (pod, port)
+            s = existing.pop(name, None)
+            if s is None:
+                rc, out, err = sh(["kubectl", "-n", NS, "create", "-o", "json", "-f", "-"],
+                                  stdin=json.dumps(pod_ui_service(pod, port, group, label)))
+                if rc != 0:
+                    groups[group].append(("%s: %s" % (label, err.strip()[:60]), ""))
+                    continue
+                s = json.loads(out)
+            groups[group].append((label, "http://%s:%d/" % (host, s["spec"]["ports"][0]["nodePort"])))
+        for name in existing:
+            sh(["kubectl", "-n", NS, "delete", "svc", name, "--wait=false"])
     except Exception as e:
-        links.append(("services unavailable: %s" % str(e)[:80], ""))
-    return sorted(links)
+        groups["services unavailable: %s" % str(e)[:80]] = []
+    return sorted(groups.items())
 
 
 COLORS = {"ok": "#2e7d32", "warn": "#ef6c00", "crit": "#c62828"}
@@ -529,8 +580,14 @@ def render(host):
                      "<td>%s</td><td class='strip'>%s</td></tr>" % (
                          e(name), COLORS.get(st, "#777"), st.upper(), "%.1f s" % (last["ms"] / 1000.0) if hist else "",
                          avail, e(last["detail"]), strip))
-    links = "".join("<a class='link' href='%s' target='_blank'>%s</a>" % (e(u), e(n)) if u else
-                    "<span>%s</span>" % e(n) for n, u in service_links(host))
+    def item(n, u):
+        return "<a href='%s' target='_blank'>%s</a>" % (e(u), e(n)) if u else "<span>%s</span>" % e(n)
+    links = "".join(
+        "<span>%s</span>" % e(g) if not entries else
+        "<a class='link' href='%s' target='_blank'>%s</a>" % (e(entries[0][1]), e(g)) if len(entries) == 1 else
+        "<details class='link'><summary>%s &#9662;</summary><div class='menu'>%s</div></details>"
+        % (e(g), "".join(item(n, u) for n, u in entries))
+        for g, entries in service_links(host))
     rows = "".join(
         "<tr><td>%s</td><td>%s</td><td style='color:%s;font-weight:bold'>%s</td><td>%s</td></tr>" % (
             e(r["group"]), e(r["name"]), COLORS[r["status"]], r["status"].upper(), e(r["detail"]))
@@ -541,7 +598,12 @@ def render(host):
             ".tile{display:inline-block;border:2px solid;border-radius:8px;padding:8px 18px;margin-right:10px;"
             "text-align:center}.tile b{font-size:1.8em}.cell{display:inline-block;width:6px;height:14px;"
             "margin-right:1px}.strip{white-space:nowrap}.link{display:inline-block;margin:0 10px 8px 0;"
-            "padding:6px 12px;border:1px solid #1565c0;border-radius:6px;color:#1565c0;text-decoration:none}"
+            "padding:6px 12px;border:1px solid #1565c0;border-radius:6px;color:#1565c0;text-decoration:none;vertical-align:top}"
+            "details.link{position:relative}details.link summary{cursor:pointer;list-style:none}"
+            "details.link .menu{position:absolute;z-index:1;left:-1px;top:100%%;background:#fff;"
+            "border:1px solid #1565c0;border-radius:6px;padding:4px 0;white-space:nowrap}"
+            "details.link .menu a,details.link .menu span{display:block;padding:4px 12px;color:#1565c0;"
+            "text-decoration:none}details.link .menu a:hover{background:#e3f2fd}"
             "</style></head><body><h2>lab-health: %s</h2><div>%s</div>"
             "<h3>Service web UIs</h3><div>%s</div>"
             "<h3>Canary queries (every %ds; last hour)</h3><table><tr><th>Engine</th><th>Status</th>"
