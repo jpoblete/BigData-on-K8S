@@ -6,6 +6,10 @@
 > page shows whether every engine answers a query and links to every web UI, including each HiveServer2, LLAP,
 > Impala, and Doris pod. Warehouse `http://<node-ip>:30891/`, secure `:30892`, user `admin`.
 
+![lab-health console on the warehouse profile: summary counts, web UI links with per-pod menus, test queries per engine, and checks](docs/images/lab-health.png)
+
+*The lab-health console on the `warehouse` profile: status counts, every web UI (▾ menus list each pod), a test query per engine and catalog every minute, then the checks ([details](docs/lab-health.md)).*
+
 ![Hue's Trino editor on the warehouse profile running MATCH_RECOGNIZE over a Cassandra table](docs/images/hue-trino-cassandra-match-recognize.png)
 
 *Hue's Trino editor on the `warehouse` profile: `MATCH_RECOGNIZE` over the Cassandra table `cassandra.demo.sensor_readings` finds a sensor's overheating episode ([sample](samples/trino/cassandra-sensor-showcase.sql)).*
@@ -94,8 +98,6 @@ Spark History, HiveServer2, LLAP, Impala). UIs with several pods get a ▾ menu 
 HiveServer2, LLAP daemon, `impalad`, Impala `catalogd`/`statestored`, Doris FE and BEs). Each profile shows only what
 it runs. Per-pod ports are assigned at runtime and can change: see
 [caveats](docs/lab-health.md#per-pod-web-uis-how-and-caveats).
-
-![lab-health console on the warehouse profile: summary counts, test queries per engine, web UI links, and checks](docs/images/lab-health.png)
 
 | Profile | URL |
 |---------|-----|
