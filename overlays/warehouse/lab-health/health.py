@@ -60,6 +60,7 @@ CANARY_INTERVAL = int(os.environ.get("CANARY_INTERVAL_SECONDS", "60"))
 CANARY_SLOW_MS = int(os.environ.get("CANARY_SLOW_MS", "20000"))
 DORIS_ROOT_PASSWORD = os.environ.get("DORIS_ROOT_PASSWORD", "")
 CANARY_TABLE = "default.lab_canary"  # 3 rows, created by the first Hive canary run
+ICEBERG_CANARY_TABLE = "default.lab_canary_iceberg"  # 3 rows, created through Trino when missing
 HIVE_URLS = {
     # Hive through ZooKeeper discovery ($BEELINE_URL in the HiveServer2 pod), Impala and the Spark Thrift Server
     # with the principals Hue uses. All three speak the HiveServer2 protocol, so one Beeline tests them.
@@ -74,11 +75,19 @@ TRINO_CANARIES = [
     ("Trino: PostgreSQL", "SELECT count(*) FROM postgres.bigdata.sample_customers", 3),
     ("Trino: Oracle", "SELECT count(*) FROM oracle.bigdata.sample_customers", 3),
     ("Trino: Cassandra", "SELECT count(*) FROM cassandra.system_schema.keyspaces", None),
+    ("Trino: Iceberg", "SELECT count(*) FROM iceberg.%s" % ICEBERG_CANARY_TABLE, 3),
 ]
-CANARY_ORDER = list(HIVE_URLS) + [c[0] for c in TRINO_CANARIES] + ["Doris: hive"]
+DORIS_CANARIES = [
+    ("Doris: hive", "SELECT count(*) FROM hive.`%s`.%s" % tuple(CANARY_TABLE.split("."))),  # `default` is reserved
+    ("Doris: MySQL", "SELECT count(*) FROM mysql.bigdata.sample_customers"),
+    ("Doris: PostgreSQL", "SELECT count(*) FROM postgres.bigdata.sample_customers"),
+    ("Doris: Oracle", "SELECT count(*) FROM oracle.bigdata.sample_customers"),
+    ("Doris: Iceberg", "SELECT count(*) FROM iceberg.`%s`.%s" % tuple(ICEBERG_CANARY_TABLE.split("."))),
+]
+CANARY_ORDER = list(HIVE_URLS) + [c[0] for c in TRINO_CANARIES] + [c[0] for c in DORIS_CANARIES]
 # Service each canary needs; a canary whose Service is missing from the namespace is not run or shown.
-CANARY_SERVICE = dict({"Hive": "hiveserver2", "Impala": "impala", "Spark SQL": "spark-thrift",
-                       "Doris: hive": "doris-fe-service"}, **{c[0]: "trino" for c in TRINO_CANARIES})
+CANARY_SERVICE = dict({"Hive": "hiveserver2", "Impala": "impala", "Spark SQL": "spark-thrift"},
+                      **{c[0]: "trino" for c in TRINO_CANARIES}, **{c[0]: "doris-fe-service" for c in DORIS_CANARIES})
 # Web UIs reachable through NodePorts, by Service and port name; anything else HTTP-looking is listed by name.
 UI_NAMES = {("hue", "http"): "Hue", ("trino", "http"): "Trino", ("ranger", "http"): "Ranger",
             ("hadoop-namenode-ui", "http"): "HDFS NameNode", ("spark-history", "http"): "Spark History",
@@ -437,32 +446,45 @@ def trino_canaries(active):
             continue
         t = time.time()
         try:
-            n = trino(sql)[0][0]
+            try:
+                n = trino(sql)[0][0]
+            except RuntimeError as e:
+                if name != "Trino: Iceberg" or "does not exist" not in str(e):
+                    raise
+                trino("CREATE TABLE IF NOT EXISTS iceberg.%s (id INT)" % ICEBERG_CANARY_TABLE)
+                if trino("SELECT count(*) FROM iceberg.%s" % ICEBERG_CANARY_TABLE)[0][0] == 0:
+                    trino("INSERT INTO iceberg.%s VALUES 1, 2, 3" % ICEBERG_CANARY_TABLE, timeout=120)
+                t = time.time()
+                n = trino(sql)[0][0]
             record(name, n == expect if expect is not None else n > 0, int((time.time() - t) * 1000), "%s rows" % n)
         except Exception as e:
             record(name, False, int((time.time() - t) * 1000), str(e))
 
 
 def doris_canary(active):
-    if "Doris: hive" not in active:
-        return
-    if not DORIS_ROOT_PASSWORD:
-        return record("Doris: hive", False, 0, "DORIS_ROOT_PASSWORD not set")
-    db, table = CANARY_TABLE.split(".")
-    sql = "SELECT count(*) FROM hive.`%s`.%s" % (db, table)  # `default` is reserved in Doris
-    for attempt in (1, 2):
-        t = time.time()
-        rc, out, err = kubectl("exec", "doris-fe-0", "--", "env", "MYSQL_PWD=" + DORIS_ROOT_PASSWORD, "mysql",
-                               "-h127.0.0.1", "-P9030", "-uroot", "-N", "-e", sql, timeout=60)
-        ms = int((time.time() - t) * 1000)
-        if rc == 0:
-            n = out.strip().splitlines()[-1].strip() if out.strip() else "?"
-            return record("Doris: hive", n == "3", ms, "%s rows" % n)
-        if attempt == 1 and "lab_canary" in err:  # table created after Doris cached the database's table list
-            kubectl("exec", "doris-fe-0", "--", "env", "MYSQL_PWD=" + DORIS_ROOT_PASSWORD, "mysql", "-h127.0.0.1",
-                    "-P9030", "-uroot", "-e", "REFRESH DATABASE hive.`%s`" % db, timeout=60)
+    refresh = {"Doris: hive": "hive.`%s`" % CANARY_TABLE.split(".")[0],
+               "Doris: Iceberg": "iceberg.`%s`" % ICEBERG_CANARY_TABLE.split(".")[0]}
+    for name, sql in DORIS_CANARIES:
+        if name not in active:
             continue
-        return record("Doris: hive", False, ms, err.strip()[-250:])
+        if not DORIS_ROOT_PASSWORD:
+            record(name, False, 0, "DORIS_ROOT_PASSWORD not set")
+            continue
+        for attempt in (1, 2):
+            t = time.time()
+            rc, out, err = kubectl("exec", "doris-fe-0", "--", "env", "MYSQL_PWD=" + DORIS_ROOT_PASSWORD, "mysql",
+                                   "-h127.0.0.1", "-P9030", "-uroot", "-N", "-e", sql, timeout=60)
+            ms = int((time.time() - t) * 1000)
+            if rc == 0:
+                n = out.strip().splitlines()[-1].strip() if out.strip() else "?"
+                record(name, n == "3", ms, "%s rows" % n)
+                break
+            if attempt == 1 and name in refresh and "lab_canary" in err:  # table created after Doris cached the list
+                kubectl("exec", "doris-fe-0", "--", "env", "MYSQL_PWD=" + DORIS_ROOT_PASSWORD, "mysql", "-h127.0.0.1",
+                        "-P9030", "-uroot", "-e", "REFRESH DATABASE %s" % refresh[name], timeout=60)
+                continue
+            record(name, False, ms, err.strip()[-250:])
+            break
 
 
 def canary_loop():
