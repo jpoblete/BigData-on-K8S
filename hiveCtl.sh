@@ -5057,7 +5057,9 @@ for app in $(printf '%s\n' "${apps}" | grep '^application_'); do
    [ -f "${f}" ] && echo "  cached Tez export: ${f} ($(wc -l < "${f}" | tr -d ' ') lines)"
 done
 echo "  --- warnings / errors ---"
-err="$(printf '%s\n%s\n' "${compile_lines}" "${exec_lines}" | grep -E ' (WARN|ERROR|FATAL) |Exception|FAILED:' | grep -vE "${benign_re}" | awk '!seen[$0]++' | head -40)"
+err="$(printf '%s\n%s\n' "${compile_lines}" "${exec_lines}" | grep -vE "${benign_re}" | awk -v ts="${ts_re}" '
+   $0 ~ ts { on = ($0 ~ / (WARN|ERROR|FATAL) |FAILED:/); if (on && !seen[$0]++) print; next }
+   on && NF { print }' | head -200)"
 [ -n "${err}" ] && printf '%s\n' "${err}" | cut -c1-400 | sed -E 's/^/!! /
    s/(No Stats for ([^@ ]+)@([^, ]+),.*)$/\1   <<< planner has no column stats: ANALYZE TABLE \2.\3 COMPUTE STATISTICS FOR COLUMNS/' \
    || echo "  (none)"

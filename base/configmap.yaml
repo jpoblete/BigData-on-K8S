@@ -203,7 +203,7 @@ data:
     if [ "$SERVICE" = "metastore" ]; then
        hive_log_file="hive${SERVICE}-$(hostname -f)-$(date +%s).log"
        export HADOOP_CLIENT_OPTS="$HADOOP_CLIENT_OPTS -Dhive.log.dir=$HIVE_LOG_DIR -Dhive.log.file=${hive_log_file} \
-         -Dlog4j.configurationFile=$HIVE_CONF_DIR/hive-log4j2.properties -XX:+UseG1GC \
+         -Dlog4j.configurationFile=$HIVE_CONF_DIR/hive-log4j2.properties -XX:+UseG1GC -XX:-OmitStackTraceInFastThrow \
          -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=$HIVE_LOG_DIR \
          -Xlog:gc*=info:file=$HIVE_LOG_DIR/gc-${SERVICE}-%p-%t.log:time,uptime,level,tags:filecount=5,filesize=16M"
     fi
@@ -217,7 +217,7 @@ data:
        hs2_jvm_common="${hs2_krb_opts}-Dhadoop.security.kerberos.use.canonical.hostname=true \
          -Dhive.log.dir=$HIVE_LOG_DIR \
          -Dhive.log.file=${hive_log_file} -Dlog4j.configurationFile=$HIVE_CONF_DIR/hive-log4j2.properties \
-         -XX:+UseG1GC -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=$HIVE_LOG_DIR \
+         -XX:+UseG1GC -XX:-OmitStackTraceInFastThrow -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=$HIVE_LOG_DIR \
          -Xlog:gc*=info:file=$HIVE_LOG_DIR/gc-${SERVICE}-${hs2_log_id}-%p-%t.log:time,uptime,level,tags:filecount=5,filesize=16M"
        export HADOOP_CLIENT_OPTS="$HADOOP_CLIENT_OPTS ${hs2_jvm_common}"
        # HiveServer2 daemon JVM reads HADOOP_OPTS (not only HADOOP_CLIENT_OPTS); Tez local AM IPC needs the same flags.
@@ -241,7 +241,7 @@ data:
          --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.util=ALL-UNNAMED \
          --add-opens java.base/java.util.concurrent=ALL-UNNAMED --add-opens java.base/java.util.concurrent.atomic=ALL-UNNAMED \
          --add-opens java.base/java.util.regex=ALL-UNNAMED --add-opens java.base/java.lang.reflect=ALL-UNNAMED \
-         --add-opens java.base/java.io=ALL-UNNAMED -XX:+UseG1GC -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=$HIVE_LOG_DIR"
+         --add-opens java.base/java.io=ALL-UNNAMED -XX:+UseG1GC -XX:-OmitStackTraceInFastThrow -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=$HIVE_LOG_DIR"
     fi
     #EOF
 
