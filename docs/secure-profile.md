@@ -217,6 +217,57 @@ kubectl exec krb5kdc-0 -n secure -- kadmin.local -q 'list_principals' | head
 
 After adding hosts to **`secure-lab-hosts.list`**, resync and restart affected pods.
 
+## HiveServer2 web UI access
+
+The HiveServer2 web UI (NodePort 31032 on secure, `webui` port of the `hiveserver2` Service on warehouse) has no
+login. `hiveserver2/core-site.xml` therefore sets **`hadoop.security.authorization=false`** for HiveServer2 only
+(same change in `overlays/warehouse/hiveserver2/`). HiveServer2 hosts no Hadoop RPC service, so the flag only
+gates the web UI; HDFS, HMS and LLAP keep it `true`.
+
+With the flag `true` and no login, Hive's `HttpServer` sees every request as anonymous:
+
+| Symptom | Cause |
+|---------|-------|
+| Active Sessions / Open Queries / Closed Queries always empty, even while canaries run | `hiveserver2.jsp` shows a session or query only if `HttpServer.hasAccess(remoteUser, owner)` passes: same user, or admin |
+| `/logs`, `/stacks`, `/logconf`: **HTTP 401 Unauthenticated users are not authorized** | `hasAdministratorAccess` rejects a null remote user |
+
+Trade-off: anyone who can reach the port sees all sessions, query text and HiveServer2 logs, as `/conf` and
+`/jmx` already allowed.
+
+### Locking it down with SPNEGO (Kerberos login)
+
+To require a Kerberos login instead, on both HiveServer2 overlays:
+
+1. **`hiveserver2/core-site.xml`**: set `hadoop.security.authorization` back to `true`.
+2. **HiveServer2 `hive-site.xml`** (source under `hivemetastore/`): add
+   ```xml
+   <property><name>hive.server2.webui.use.spnego</name><value>true</value></property>
+   <property><name>hive.server2.webui.spnego.keytab</name><value>/home/hive/host-service.keytab</value></property>
+   <property><name>hive.server2.webui.spnego.principal</name><value>HTTP/_HOST@SECURE.LAB</value></property>
+   <!-- Web UI admins (see every session, /logs, /stacks). Comma-separated short names. -->
+   <property><name>hive.users.in.admin.role</name><value>hive,admin</value></property>
+   ```
+   Use `WAREHOUSE.LAB` on warehouse. The host keytab already holds
+   `HTTP/hiveserver2-N.hiveserver2-headless.<ns>.svc.cluster.local` (check with `klist -kt`). Non-admin users
+   see only their own sessions and queries.
+3. Roll out with `./hiveCtl.sh restart <profile> hiveserver2`.
+
+Browser side. Kerberos matches the **host name in the URL** against the SPN, so the NodePort, a bastion IP or
+`localhost` will not work, and each HiveServer2 pod has its own SPN (open one pod at a time):
+
+1. Port-forward one pod on the same port number. The UI picks its handler from the port in the Host header:
+   `kubectl -n secure port-forward pod/hiveserver2-0 31032:31032`.
+2. Add `127.0.0.1 hiveserver2-0.hiveserver2-headless.secure.svc.cluster.local` to `/etc/hosts`.
+3. Reach the KDC: `kubectl -n secure port-forward svc/krb5kdc 8888:88`. Then point a local `krb5.conf` at
+   `kdc = tcp/127.0.0.1:8888` for realm `SECURE.LAB`, with `udp_preference_limit = 1`, and run `kinit <user>@SECURE.LAB`.
+4. Allow Negotiate for that host. Firefox: `about:config`, then set
+   `network.negotiate-auth.trusted-uris` to `.svc.cluster.local`. Chrome:
+   `--auth-server-allowlist="*.svc.cluster.local"`.
+5. Open `http://hiveserver2-0.hiveserver2-headless.secure.svc.cluster.local:31032/`.
+
+`hiveCtl`'s web UI proxy (`scripts/hs2-webui-proxy.py`) and lab-health's UI links do not do Negotiate. With
+SPNEGO on, they get 401 and are only usable for `/healthz`-style checks.
+
 ## Overlay file map
 
 ```text

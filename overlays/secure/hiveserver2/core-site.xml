@@ -13,9 +13,11 @@
       <name>hadoop.security.kerberos.use.canonical.hostname</name>
       <value>true</value>
    </property>
+   <!-- HiveServer2 hosts no Hadoop RPC service, so this only gates its web UI. With true and no web UI login,
+        the UI lists no sessions or queries and /logs and /stacks return 401. SPNEGO alternative: docs/secure-profile.md. -->
    <property>
       <name>hadoop.security.authorization</name>
-      <value>true</value>
+      <value>false</value>
    </property>
    <property>
       <name>hadoop.proxyuser.hive.hosts</name>
