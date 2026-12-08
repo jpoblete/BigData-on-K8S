@@ -102,7 +102,9 @@ UI_NAMES = {("hue", "http"): "Hue", ("trino", "http"): "Trino", ("ranger", "http
             ("hiveserver2", "webui"): "HiveServer2", ("llapdaemon", "web"): "LLAP daemon",
             ("doris-fe-service", "http-port"): "Doris", ("impala-webui", "webui"): "Impala"}
 # Landing page per UI group. The Spark Thrift Server never completes, so its app is only in the incomplete list.
-UI_PATHS = {"Spark History": "?showIncomplete=true"}
+# Kerberized WebHDFS rejects anonymous calls, which breaks Browse Directory; user.name sets a signed hadoop.auth
+# cookie that the file browser then sends. dr.who is unprivileged: it browses, but HDFS permissions still apply.
+UI_PATHS = {"Spark History": "?showIncomplete=true", "HDFS NameNode": "?user.name=dr.who"}
 # Daemon UIs with no NodePort of their own, listed under an existing UI group: (group, selector, port, role).
 EXTRA_UIS = [("Impala", {"app": "impala", "role": "catalogd"}, 25020, "catalogd"),
              ("Impala", {"app": "impala", "role": "statestored"}, 25010, "statestored"),

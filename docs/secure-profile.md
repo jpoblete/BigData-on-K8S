@@ -275,6 +275,16 @@ Browser side. Kerberos matches the **host name in the URL** against the SPN, so 
 `hiveCtl`'s web UI proxy (`scripts/hs2-webui-proxy.py`) and lab-health's UI links do not do Negotiate. With
 SPNEGO on, they get 401 and are only usable for `/healthz`-style checks.
 
+## HDFS NameNode web UI: Browse Directory
+
+*Utilities → Browse the file system* fails with **Failed to obtain user group information: Security enabled but
+user not authenticated by filter**. The NameNode web server uses simple authentication with anonymous access,
+and Kerberized WebHDFS refuses anonymous calls (HTTP 403). Open the UI once with **`?user.name=dr.who`**. The
+filter then sets a signed `hadoop.auth` cookie, and the browser (which never adds `user.name` itself) sends it
+on every later call. lab-health's NameNode link already includes it. `dr.who` is unprivileged, so HDFS
+permissions still apply; use another name, such as `?user.name=hive`, to act as that user. `hive` is in `supergroup`
+and can delete anything. Hue's file browser uses HTTPS WebHDFS on `9871` with Kerberos and is not affected.
+
 ## Overlay file map
 
 ```text
