@@ -101,6 +101,8 @@ UI_NAMES = {("hue", "http"): "Hue", ("trino", "http"): "Trino", ("ranger", "http
             ("hadoop-namenode-ui", "http"): "HDFS NameNode", ("spark-history", "http"): "Spark History",
             ("hiveserver2", "webui"): "HiveServer2", ("llapdaemon", "web"): "LLAP daemon",
             ("doris-fe-service", "http-port"): "Doris", ("impala-webui", "webui"): "Impala"}
+# Landing page per UI group. The Spark Thrift Server never completes, so its app is only in the incomplete list.
+UI_PATHS = {"Spark History": "?showIncomplete=true"}
 # Daemon UIs with no NodePort of their own, listed under an existing UI group: (group, selector, port, role).
 EXTRA_UIS = [("Impala", {"app": "impala", "role": "catalogd"}, 25020, "catalogd"),
              ("Impala", {"app": "impala", "role": "statestored"}, 25010, "statestored"),
@@ -654,7 +656,7 @@ def reconcile_links(host):
                     label = "any (load-balanced)" if len(backends) != 1 else \
                         ("%s: %s" % (MAIN_ROLES[group], backends[0]["metadata"]["name"]) if group in MAIN_ROLES
                          else backends[0]["metadata"]["name"])
-                    groups[group].append((label, "http://%s:%d/" % (host, p["nodePort"])))
+                    groups[group].append((label, "http://%s:%d/%s" % (host, p["nodePort"], UI_PATHS.get(group, ""))))
                     if len(backends) > 1:
                         for q in backends:
                             wanted[(q["metadata"]["name"], target)] = (group, q["metadata"]["name"],
