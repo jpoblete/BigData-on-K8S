@@ -332,4 +332,19 @@
          <name>hive.server2.webui.port</name>
          <value>31032</value>
       </property>
+      <!-- Query detail pages in the web UI: explain plan, and operation logs kept after the query closes.
+           Historic logs live under <operation.log.location>/historic and are purged with the last
+           hive.server2.webui.max.historic.queries queries. -->
+      <property>
+         <name>hive.server2.webui.explain.output</name>
+         <value>true</value>
+      </property>
+      <property>
+         <name>hive.server2.historic.operation.log.enabled</name>
+         <value>true</value>
+      </property>
+      <property>
+         <name>hive.server2.webui.max.historic.queries</name>
+         <value>25</value>
+      </property>
 </configuration>
