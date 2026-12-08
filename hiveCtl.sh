@@ -626,7 +626,9 @@ function ensureSparkKeytabs(){
    fi
    HIVECTL_KRB5_RESYNC_KEYTABS=1 ensureKerberosKeytabSecret "${namespace}"
 }
-# HDFS paths for Spark: event logs (sticky, world-writable) and the spark user's home.
+# HDFS paths for Spark: event logs (sticky, world-writable) and the spark user's home. Spark writes event logs
+# with mode 770 as the submitting user (hive for the Thrift Server), so the History Server (spark) needs the
+# default ACL to read them; Spark's chmod only touches the ACL mask, which stays rwx.
 function ensureSparkHdfsDirs(){
    local namespace="$1"
 
@@ -636,7 +638,8 @@ function ensureSparkHdfsDirs(){
       kinit -kt /home/hadoop/host-service.keytab "hdfs/$(hostname -f)@${KRB5_REALM}" || exit 1
       hdfs dfs -mkdir -p /spark-history /user/spark &&
       hdfs dfs -chown spark:supergroup /spark-history /user/spark &&
-      hdfs dfs -chmod 1777 /spark-history
+      hdfs dfs -chmod 1777 /spark-history &&
+      hdfs dfs -setfacl -m default:user:spark:r-x,default:mask::rwx /spark-history
       rc=$?
       kdestroy >/dev/null 2>&1
       exit ${rc}

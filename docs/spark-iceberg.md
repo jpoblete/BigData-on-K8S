@@ -21,6 +21,14 @@ same Iceberg tables. Keep this runbook next to `trino-iceberg-runbook.md`.
 `./hiveCtl.sh start <profile> spark` adds the principals to a KDC that predates Spark, syncs the
 `kerberos-keytabs` Secret, and creates `/spark-history` (sticky, `1777`) and `/user/spark`.
 
+Spark writes each event log with mode `770` as the submitting user (`hive` for the Thrift Server), so
+`/spark-history` also carries a default ACL `user:spark:r-x`. Without it the History Server log shows
+`Permission denied: user=spark, access=READ` and the UI lists no applications. The Thrift Server never finishes,
+so it and the Spark SQL canary queries appear under **Show incomplete applications**, in its **SQL** tab. On a
+profile started before the ACL existed, run:
+`hdfs dfs -setfacl -m default:user:spark:r-x,default:mask::rwx /spark-history`, then
+`hdfs dfs -setfacl -m user:spark:r-- <each existing file>`, then restart `spark-history-0`.
+
 ## Usage
 
 ```bash
