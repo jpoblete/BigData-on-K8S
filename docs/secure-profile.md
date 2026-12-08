@@ -234,6 +234,13 @@ With the flag `true` and no login, Hive's `HttpServer` sees every request as ano
 Trade-off: anyone who can reach the port sees all sessions, query text and HiveServer2 logs, as `/conf` and
 `/jmx` already allowed.
 
+The **Llap Daemons** page (`/llap.html`) always shows `APP_NOT_FOUND` / *Running Threshold Achieved: false*. It
+runs `LlapStatusServiceDriver`, which looks up the `llap0` application in YARN's ResourceManager. The lab has no
+YARN: the daemons are the `llapdaemon-N` pods and register in ZooKeeper (`@llap0`), which is all HiveServer2 needs
+to run queries. The HiveServer2 log shows `Connecting to ResourceManager at /0.0.0.0:8032` then
+`No Application Found`. Use each daemon's own web UI instead: the "LLAP daemon" link in lab-health, or the
+`hiveCtl` port-forward (`:31512` secure, `:31502` warehouse).
+
 ### Locking it down with SPNEGO (Kerberos login)
 
 To require a Kerberos login instead, on both HiveServer2 overlays:
