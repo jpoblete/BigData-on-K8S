@@ -52,6 +52,14 @@ LOG_PATTERNS = {
     "disk": r"No space left on device",
 }
 DISK_WARN, DISK_CRIT = 80, 90
+# Block-storage PVCs past PVC_GROW_AT% used are grown so usage drops to PVC_GROW_TO%. EBS allows one modification
+# per volume every 6 hours; the last grow time is kept in a PVC annotation so restarts do not lose it.
+PVC_AUTOGROW = os.environ.get("PVC_AUTOGROW", "1") == "1"
+PVC_GROW_AT = int(os.environ.get("PVC_GROW_AT", "80"))
+PVC_GROW_TO = int(os.environ.get("PVC_GROW_TO", "35"))
+PVC_GROW_MAX_GI = int(os.environ.get("PVC_GROW_MAX_GI", "100"))
+PVC_GROW_COOLDOWN = dt.timedelta(hours=6)
+GROWN_AT_ANNOTATION = "lab-health/grown-at"
 SKIP_LOG_PODS = re.compile(r"-exec-\d+$|^lab-health-")  # short-lived Spark executors, and this pod during rollouts
 
 AUTH_USER = os.environ.get("LAB_HEALTH_USER", "admin")
@@ -295,10 +303,47 @@ def check_hdfs(results, pods):
           % ("ON" if safemode else "off", live, missing, corrupt, used))
 
 
+def gib(quantity):
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)([KMGTE]i?)?", quantity or "")
+    if not m:
+        return 0.0
+    exp = "KMGTE".index(m.group(2)[0]) + 1 if m.group(2) else 0
+    base = 1024 if (m.group(2) or "").endswith("i") else 1000
+    return float(m.group(1)) * base ** exp / 1024 ** 3
+
+
+def grow_pvc(pvc, used_kb):
+    """Grow pvc so used_kb lands near PVC_GROW_TO%. Returns (status, detail) for the report."""
+    meta, spec, cap = pvc["metadata"], pvc["spec"], pvc.get("status", {}).get("capacity", {})
+    name = meta["name"]
+    requested = gib(spec.get("resources", {}).get("requests", {}).get("storage"))
+    if gib(cap.get("storage")) < requested or pvc.get("status", {}).get("conditions"):
+        return "warn", "resize to %gGi in progress" % requested
+    grown_at = meta.get("annotations", {}).get(GROWN_AT_ANNOTATION)
+    if grown_at and now() - parse_ts(grown_at) < PVC_GROW_COOLDOWN:
+        until = (parse_ts(grown_at) + PVC_GROW_COOLDOWN).strftime("%H:%MZ")
+        return "crit", "grown at %s; EBS blocks another resize until %s" % (grown_at, until)
+    target = min(PVC_GROW_MAX_GI, int(-(-used_kb * 100 // PVC_GROW_TO) // 1024 ** 2) + 1)
+    if target <= requested:
+        return "crit", "at the %dGi cap (PVC_GROW_MAX_GI)" % PVC_GROW_MAX_GI
+    patch = {"metadata": {"annotations": {GROWN_AT_ANNOTATION: now().strftime("%Y-%m-%dT%H:%M:%SZ")}},
+             "spec": {"resources": {"requests": {"storage": "%dGi" % target}}}}
+    rc, _, err = kubectl("patch", "pvc", name, "--type", "merge", "-p", json.dumps(patch))
+    if rc:
+        return "crit", "grow to %dGi failed: %s" % (target, err.strip()[-150:])
+    return "warn", "grew %gGi -> %dGi" % (requested, target)
+
+
 def check_disks(results, pods):
+    try:
+        pvcs = {c["metadata"]["name"]: c for c in kjson("get", "pvc")["items"]} if PVC_AUTOGROW else {}
+    except Exception:
+        pvcs = {}
     for p in pods:
         name = p["metadata"]["name"]
-        claims = {v["name"] for v in p["spec"].get("volumes", []) if v.get("persistentVolumeClaim")}
+        claim_of = {v["name"]: v["persistentVolumeClaim"]["claimName"]
+                    for v in p["spec"].get("volumes", []) if v.get("persistentVolumeClaim")}
+        claims = set(claim_of)
         for c in p["spec"]["containers"]:
             for m in c.get("volumeMounts", []):
                 if m["name"] not in claims:
@@ -318,6 +363,10 @@ def check_disks(results, pods):
                     detail = "%d MB in volume; node disk %d%% used (local-path, no size limit)" % (used_mb, pct)
                 else:
                     detail = "%d%% used" % pct
+                    pvc = pvcs.get(claim_of[m["name"]])
+                    if pvc and pct > PVC_GROW_AT:
+                        status, grew = grow_pvc(pvc, int(vol[2]))
+                        detail += "; " + grew
                 check(results, "disks", "%s %s" % (name, m["mountPath"]), status, detail)
             break  # PVCs are mounted by the first container
 
