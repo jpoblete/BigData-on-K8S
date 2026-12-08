@@ -287,7 +287,10 @@ def check_hdfs(results, pods):
     safemode = "ON" in out.split("\n")[0]
     missing, corrupt = get("Missing blocks"), get("Blocks with corrupt replicas")
     used = get("DFS Used%")
-    status = "crit" if safemode or missing not in ("0", "?") else ("warn" if live != datanodes else "ok")
+    pct = float(used.rstrip("%")) if re.fullmatch(r"[\d.]+%", used) else 0.0
+    # Block placement starts refusing datanodes well before 100%: at ~80% Tez sessions fail and HS2 exits.
+    status = ("crit" if safemode or missing not in ("0", "?") or pct >= 75
+              else "warn" if live != datanodes or pct >= 60 else "ok")
     check(results, "hdfs", "namenode", status, "safemode %s, live datanodes %s, missing blocks %s, corrupt %s, used %s"
           % ("ON" if safemode else "off", live, missing, corrupt, used))
 
@@ -415,8 +418,9 @@ def beeline_canaries(setup, active):
     rc, out, err = sh(["kubectl", "-n", NS, "exec", "-i", pod, "--", "bash", "-s"],
                       timeout=CANARY_INTERVAL * 3, stdin="\n".join(lines) + "\n")
     if rc == 9 or "@@" not in out:
+        why = "kinit failed" if rc == 9 else "exec failed (pod restarting?)"
         for name in urls:
-            record(name, False, 0, "kinit or exec on %s failed: " % pod + (err or out).strip()[-200:])
+            record(name, False, 0, "%s on %s: " % (why, pod) + (err or out).strip()[-200:])
         return
     for block in out.split("@@")[1:]:
         head, _, body = block.partition("\n")

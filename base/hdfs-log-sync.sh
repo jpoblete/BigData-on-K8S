@@ -14,6 +14,8 @@ HIVE_LOG_HDFS_SYNC_INTERVAL_SEC="${HIVE_LOG_HDFS_SYNC_INTERVAL_SEC:-300}"
 HIVE_LOG_HDFS_HISTORY_MAX="${HIVE_LOG_HDFS_HISTORY_MAX:-10}"
 # Stamped copies kept per tez/llap application log. Those logs only grow, so the stable file already has it all.
 HIVE_LOG_HDFS_APP_HISTORY_MAX="${HIVE_LOG_HDFS_APP_HISTORY_MAX:-0}"
+# Newest tez/llap application logs kept locally and on HDFS; each can be tens of MB and HDFS is small.
+HIVE_LOG_APP_LOGS_MAX="${HIVE_LOG_APP_LOGS_MAX:-10}"
 HIVE_LOG_LOCAL_GC_MAX="${HIVE_LOG_LOCAL_GC_MAX:-5}"
 HIVE_LOG_LOCAL_MAIN_MAX="${HIVE_LOG_LOCAL_MAIN_MAX:-2}"
 HIVE_LOG_SCRATCH_STRINGS_MAX="${HIVE_LOG_SCRATCH_STRINGS_MAX:-32768}"
@@ -740,6 +742,18 @@ prune_hdfs_glob() {
    done
 }
 
+prune_local_app_logs() {
+   local dir="$1"
+   local -a files=()
+   local i
+
+   [ -d "${dir}" ] || return 0
+   mapfile -t files < <(ls -t "${dir}"/application_*.log 2>/dev/null)
+   for (( i=HIVE_LOG_APP_LOGS_MAX; i<${#files[@]}; i++ )); do
+      rm -f "${files[i]}" "${files[i]}.pushed" 2>/dev/null || true
+   done
+}
+
 push_log_snapshot() {
    local dest="$1"
    local hist_subdir="$2"
@@ -830,6 +844,7 @@ push_llap_log_snapshots() {
 
    [ "${SERVICE}" = "llapdaemon" ] || return 0
    [ -d "${LLAP_LOG_CACHE_DIR}" ] || return 0
+   prune_local_app_logs "${LLAP_LOG_CACHE_DIR}"
 
    shopt -s nullglob
    for f in "${LLAP_LOG_CACHE_DIR}"/application_*.log; do
@@ -841,6 +856,7 @@ push_llap_log_snapshots() {
       fi
    done
    shopt -u nullglob
+   prune_hdfs_glob "${dest}/llap" 'application_.*\.log$' "${HIVE_LOG_APP_LOGS_MAX}"
    [ "${pushed}" -eq 1 ] || return 1
    return 0
 }
@@ -853,17 +869,19 @@ push_tez_log_snapshots() {
 
    [ "${SERVICE}" = "hiveserver2" ] || return 0
    [ -d "${TEZ_LOG_CACHE_DIR}" ] || return 0
+   prune_local_app_logs "${TEZ_LOG_CACHE_DIR}"
 
    shopt -s nullglob
    for f in "${TEZ_LOG_CACHE_DIR}"/application_*.log; do
       [ -f "${f}" ] || continue
       base="$(basename "${f}")"
       app="${base%.log}"
-      if push_log_snapshot "${dest}" "tez/${app}" "${stamp}" "${f}" "tez/${base}" "${HIVE_LOG_HDFS_APP_HISTORY_MAX}"; then
+      if push_log_snapshot "${dest}" "tez/${app}" "${stamp}"          "${f}" "tez/${base}" "${HIVE_LOG_HDFS_APP_HISTORY_MAX}"; then
          pushed=1
       fi
    done
    shopt -u nullglob
+   prune_hdfs_glob "${dest}/tez" 'application_.*\.log$' "${HIVE_LOG_APP_LOGS_MAX}"
    [ "${pushed}" -eq 1 ] || return 1
    return 0
 }
