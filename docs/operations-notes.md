@@ -143,8 +143,6 @@ Problems found and fixed during the run:
   `sys.query_history` flush leaks a `QueryState` in HiveServer2 until it restarts. Mitigated with a 900 s flush
   interval. Revert to a shorter interval once a Hive build has the fix. Details in
   [Tracking queries from Hue](hue-query-tracking.md#hive-4-query-history-the-open-source-replacement).
-- **HiveServer2 container name**: the HiveServer2 pod's container is named `hivemetastore`, so OOM events
-  and `kubectl logs -c` read as if the metastore failed. Rename it to `hiveserver2`.
 - **HiveServer2 helper JVMs** (`hdfs`, `beeline`, etc. run inside the pod) inherit `HADOOP_OPTS` with
   `-Xmx2048m` and HiveServer2's GC log flags, adding to the 3Gi limit. Give them a small heap and no GC logging.
 - **hdfs-log-sync GC logs**: uploads the wrong GC log and its pruning deletes HiveServer2's own GC log.

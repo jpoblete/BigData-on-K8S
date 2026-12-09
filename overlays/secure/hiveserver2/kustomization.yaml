@@ -228,6 +228,13 @@ patches:
       kind: Service
       name: hivemetastore
 
+  - patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/name
+        value: hiveserver2
+    target:
+      kind: StatefulSet
+      name: hivemetastore
 configMapGenerator:
   - name: hivemetastore
     behavior: merge
