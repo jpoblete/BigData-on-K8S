@@ -126,6 +126,7 @@ The page is plain HTTP, so the password crosses the network unencrypted: lab use
 | Images, prerequisites, hardware | [setup.md](docs/setup.md) |
 | Profiles in detail, browser UIs, ports, kind | [profiles.md](docs/profiles.md) |
 | Backup/restore, credentials, bootstrap model, lab OS users | [operations.md](docs/operations.md) · [operations notes](docs/operations-notes.md) |
+| Open source bugs found in this lab (Apache JIRAs) | [upstream-issues.md](docs/upstream-issues.md) |
 | Smoke tests, validation | [testing.md](docs/testing.md) |
 | Health supervisor (`secure`, `warehouse`), stable NameNode address | [lab-health.md](docs/lab-health.md) |
 | Hue: features, query tracking | [hue.md](docs/hue.md) · [hue-query-tracking.md](docs/hue-query-tracking.md) |
