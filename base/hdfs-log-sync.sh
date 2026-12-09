@@ -603,9 +603,28 @@ find_newest_main_log() {
    printf '%s\n' "${newest}"
 }
 
-# Newest GC log (JVM gc-* or canonical hiveserver2-gc-* from older archives).
+# True if a JVM GC log (gc-<service>-...-<pid>-<yyyy-mm-dd_...>.log) belongs to a process still running.
+gc_log_pid_alive() {
+   local pid
+   pid="$(basename "$1" | sed -n 's/.*-\([0-9][0-9]*\)-[0-9]\{4\}-[0-9][0-9]-[0-9][0-9]_.*/\1/p')"
+   [ -n "${pid}" ] && [ -d "/proc/${pid}" ]
+}
+
+# Newest GC log (JVM gc-* or canonical hiveserver2-gc-* from older archives). A running JVM's log wins over a
+# newer one left by a short-lived process.
 find_newest_gc_log() {
-   local f
+   local f newest="" newest_m=0 m
+   shopt -s nullglob
+   for f in "${HIVE_LOG_DIR}"/gc-${SERVICE}*.log "${HIVE_LOG_DIR}"/gc-hive${SERVICE}*.log; do
+      gc_log_pid_alive "${f}" || continue
+      m="$(stat -c '%Y' "${f}" 2>/dev/null || stat -f '%m' "${f}" 2>/dev/null || echo 0)"
+      if [ "${m}" -ge "${newest_m}" ]; then newest="${f}"; newest_m="${m}"; fi
+   done
+   shopt -u nullglob
+   if [ -n "${newest}" ]; then
+      printf '%s\n' "${newest}"
+      return 0
+   fi
 
    case "${SERVICE}" in
       hiveserver2)
@@ -655,6 +674,7 @@ prune_local_log_files() {
       "${HIVE_LOG_DIR}"/gc-hivemetastore*.log "${HIVE_LOG_DIR}"/hiveserver2-gc*.log \
       "${HIVE_LOG_DIR}"/hivemetastore-gc*.log; do
       [ -f "${f}" ] || continue
+      gc_log_pid_alive "${f}" && continue
       mtime="$(stat -c '%Y' "${f}" 2>/dev/null || stat -f '%m' "${f}" 2>/dev/null || echo 0)"
       ranked+=("${mtime} ${f}")
    done
@@ -736,7 +756,7 @@ prune_hdfs_glob() {
    local -a files=()
    local i
 
-   mapfile -t files < <(hdfs dfs -ls -t "${dir}" 2>/dev/null | awk -v pat="${pattern}" 'NR>1 && $8 ~ pat {print $8}')
+   mapfile -t files < <(hdfs dfs -ls -t "${dir}" 2>/dev/null | PAT="${pattern}" awk 'NR>1 && $8 ~ ENVIRON["PAT"] {print $8}')
    for (( i=keep; i<${#files[@]}; i++ )); do
       hdfs dfs -rm -f "${files[i]}" >/dev/null 2>&1 || true
    done

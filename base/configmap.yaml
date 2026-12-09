@@ -194,13 +194,19 @@ data:
     
     # The heap size of the jvm stared by hive shell script can be controlled via:
     #
-    export HADOOP_HEAPSIZE=2048
+    # HIVE_DAEMON=1 is set only on the daemon launch in start-hive.sh. Everything else run in the pod (beeline
+    # canaries, schematool, hadoop classpath) shares SERVICE with the daemon and must not get its heap or logs.
+    if [ "${HIVE_DAEMON:-0}" = "1" ]; then
+       export HADOOP_HEAPSIZE=2048
+    else
+       export HADOOP_HEAPSIZE=${HIVE_CLIENT_HEAPSIZE:-512}
+    fi
     #
     # Larger heap size may be required when running queries over large number of files or partitions.
     # By default hive shell scripts use a heap size of 256 (MB).  Larger heap size would also be
     # appropriate for hive server.
     
-    if [ "$SERVICE" = "metastore" ]; then
+    if [ "$SERVICE" = "metastore" ] && [ "${HIVE_DAEMON:-0}" = "1" ]; then
        hive_log_file="hive${SERVICE}-$(hostname -f)-$(date +%s).log"
        export HADOOP_CLIENT_OPTS="$HADOOP_CLIENT_OPTS -Dhive.log.dir=$HIVE_LOG_DIR -Dhive.log.file=${hive_log_file} \
          -Dlog4j.configurationFile=$HIVE_CONF_DIR/hive-log4j2.properties -XX:+UseG1GC -XX:-OmitStackTraceInFastThrow \
@@ -209,16 +215,18 @@ data:
     fi
     #
        if [ "$SERVICE" = "hiveserver2" ]; then
-       hive_log_file="${SERVICE}-$(hostname -f)-$(date +%s).log"
-       hs2_log_id="${POD_NAME:-$(hostname -s)}"
        # Tez local AM RPC runs off the HS2 handler thread; allow keytab login user on IPC (not only Subject-bound creds).
        hs2_krb_opts=""
        [ "${HIVE_KERBEROS:-0}" = "1" ] && hs2_krb_opts="-Djavax.security.auth.useSubjectCredsOnly=false "
-       hs2_jvm_common="${hs2_krb_opts}-Dhadoop.security.kerberos.use.canonical.hostname=true \
-         -Dhive.log.dir=$HIVE_LOG_DIR \
-         -Dhive.log.file=${hive_log_file} -Dlog4j.configurationFile=$HIVE_CONF_DIR/hive-log4j2.properties \
-         -XX:+UseG1GC -XX:-OmitStackTraceInFastThrow -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=$HIVE_LOG_DIR \
-         -Xlog:gc*=info:file=$HIVE_LOG_DIR/gc-${SERVICE}-${hs2_log_id}-%p-%t.log:time,uptime,level,tags:filecount=5,filesize=16M"
+       hs2_jvm_common="${hs2_krb_opts}-Dhadoop.security.kerberos.use.canonical.hostname=true"
+       if [ "${HIVE_DAEMON:-0}" = "1" ]; then
+          hive_log_file="${SERVICE}-$(hostname -f)-$(date +%s).log"
+          hs2_log_id="${POD_NAME:-$(hostname -s)}"
+          hs2_jvm_common="${hs2_jvm_common} -Dhive.log.dir=$HIVE_LOG_DIR \
+            -Dhive.log.file=${hive_log_file} -Dlog4j.configurationFile=$HIVE_CONF_DIR/hive-log4j2.properties \
+            -XX:+UseG1GC -XX:-OmitStackTraceInFastThrow -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=$HIVE_LOG_DIR \
+            -Xlog:gc*=info:file=$HIVE_LOG_DIR/gc-${SERVICE}-${hs2_log_id}-%p-%t.log:time,uptime,level,tags:filecount=5,filesize=16M"
+       fi
        export HADOOP_CLIENT_OPTS="$HADOOP_CLIENT_OPTS ${hs2_jvm_common}"
        # HiveServer2 daemon JVM reads HADOOP_OPTS (not only HADOOP_CLIENT_OPTS); Tez local AM IPC needs the same flags.
        export HADOOP_OPTS="${HADOOP_OPTS} ${hs2_jvm_common}"
@@ -738,7 +746,7 @@ data:
        if [ "${SERVICE}" == "llapdaemon" ]; then
           "${HIVE_HOME}/scripts/llap/bin/runLlapDaemon.sh" run >& "${HIVE_HOME}/log/${SERVICE}-${HOSTNAME}-$(date +%s).log" &
        else
-          "${HIVE_HOME}/bin/hive" --service "${SERVICE}" "${hive_service_extra[@]}" \
+          HIVE_DAEMON=1 "${HIVE_HOME}/bin/hive" --service "${SERVICE}" "${hive_service_extra[@]}" \
             >& "${HIVE_HOME}/log/${SERVICE/metastore/hivemetastore}-${HOSTNAME}-$(date +%s).log" &
        fi
        service_pid=$!

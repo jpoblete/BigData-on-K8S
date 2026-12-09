@@ -296,6 +296,13 @@ patches:
       kind: Service
       name: hivemetastore
 
+  - patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/name
+        value: llapdaemon
+    target:
+      kind: StatefulSet
+      name: hivemetastore
 configMapGenerator:
   - name: hivemetastore
     behavior: merge
