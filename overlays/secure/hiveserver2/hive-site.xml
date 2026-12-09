@@ -323,9 +323,11 @@
          <name>hive.query.history.enabled</name>
          <value>true</value>
       </property>
+      <!-- IcebergRepository.flush() leaks one QueryState (holding a sys.query_history table copy) per flush
+           that writes records, until HiveServer2 restarts. 900 s keeps 24 h of leak to roughly 400 MB. -->
       <property>
          <name>hive.query.history.flush.interval.seconds</name>
-         <value>60</value>
+         <value>900</value>
       </property>
       <!-- Same number as the webui NodePort: Hive's HttpServer picks the handler from the Host header port. -->
       <property>

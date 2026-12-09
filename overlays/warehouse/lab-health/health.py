@@ -52,6 +52,12 @@ LOG_PATTERNS = {
     "disk": r"No space left on device",
 }
 DISK_WARN, DISK_CRIT = 80, 90
+# Local Hive log trees on the container's root disk (not a PVC, so check_disks does not see them). Canaries add to
+# them every minute: HS2/HMS logs, Tez/LLAP per-application logs, and operation logs.
+HIVE_LOG_PODS = re.compile(r"^(hiveserver2|hivemetastore|llapdaemon)-\d+$")
+HIVE_LOG_DIRS = "/opt/hive/log /tmp/hive"
+LOG_DIR_WARN_MB = int(os.environ.get("LOG_DIR_WARN_MB", "500"))
+LOG_DIR_CRIT_MB = int(os.environ.get("LOG_DIR_CRIT_MB", "1500"))
 # Block-storage PVCs past PVC_GROW_AT% used are grown so usage drops to PVC_GROW_TO%. EBS allows one modification
 # per volume every 6 hours; the last grow time is kept in a PVC annotation so restarts do not lose it.
 PVC_AUTOGROW = os.environ.get("PVC_AUTOGROW", "1") == "1"
@@ -397,6 +403,28 @@ def check_logs(results, pods):
         check(results, "logs", "all", "ok", "no known error patterns in the last %s" % since)
 
 
+def check_log_dirs(results, pods):
+    script = ('for d in %s; do [ -d "$d" ] && du -sm "$d"; done; '
+              'find %s -type f -printf "%%s %%p\\n" 2>/dev/null | sort -rn | head -1') % (HIVE_LOG_DIRS, HIVE_LOG_DIRS)
+    for p in pods:
+        name = p["metadata"]["name"]
+        if not HIVE_LOG_PODS.match(name) or p["status"].get("phase") != "Running":
+            continue
+        rc, out, _ = kubectl("exec", name, "-c", p["spec"]["containers"][0]["name"], "--", "sh", "-c", script,
+                             timeout=60)
+        if rc:
+            continue
+        sizes = {l.split("\t")[1]: int(l.split("\t")[0]) for l in out.splitlines() if "\t" in l}
+        total = sum(sizes.values())
+        big = [l for l in out.splitlines() if "\t" not in l and l.strip()]
+        detail = "%d MB (%s)" % (total, ", ".join("%s %d MB" % kv for kv in sizes.items()))
+        if big:
+            size, path = big[-1].split(" ", 1)
+            detail += "; largest %s %d MB" % (path, int(size) // 2 ** 20)
+        status = "crit" if total >= LOG_DIR_CRIT_MB else "warn" if total >= LOG_DIR_WARN_MB else "ok"
+        check(results, "log dirs", name, status, detail)
+
+
 def now():
     return dt.datetime.now(dt.timezone.utc)
 
@@ -417,7 +445,8 @@ def run_once():
         pods = []
         check(results, "pods", "list", "crit", str(e)[:200])
     for fn, args in ((check_pods, (results, pods)), (check_endpoints, (results,)), (check_keytabs, (results, pods)),
-                     (check_hdfs, (results, pods)), (check_disks, (results, pods)), (check_logs, (results, pods))):
+                     (check_hdfs, (results, pods)), (check_disks, (results, pods)), (check_logs, (results, pods)),
+                     (check_log_dirs, (results, pods))):
         try:
             fn(*args)
         except Exception as e:
