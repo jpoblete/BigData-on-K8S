@@ -139,5 +139,9 @@ Problems found and fixed during the run:
   browser sends the `LOAD DATA` step. [Hue](hue.md)
 - **Hive CBO bug** [HIVE-30312](https://issues.apache.org/jira/browse/HIVE-30312): `GROUP BY` on a column at
   index 2 or later with `LIMIT` and no `ORDER BY` fails in Hue's dashboard widgets. Workaround in [Hue](hue.md).
+- **Hive query history leak** [HIVE-30340](https://issues.apache.org/jira/browse/HIVE-30340): each
+  `sys.query_history` flush leaks a `QueryState` in HiveServer2 until it restarts. Mitigated with a 900 s flush
+  interval. Revert to a shorter interval once a Hive build has the fix. Details in
+  [Tracking queries from Hue](hue-query-tracking.md#hive-4-query-history-the-open-source-replacement).
 - **hiveCtl REST API** (future): run `hiveCtl.sh` remotely. It needs real authentication and TLS, since hiveCtl
   has cluster-admin rights; for that reason the plain-HTTP lab-health page has no hiveCtl access.

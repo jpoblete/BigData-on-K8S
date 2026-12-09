@@ -56,10 +56,28 @@ Hive 4 records every query itself, in the Iceberg table `sys.query_history`. It 
 
 ```xml
 hive.query.history.enabled              = true
-hive.query.history.flush.interval.seconds = 60
+hive.query.history.flush.interval.seconds = 900
 ```
 
-Rows appear within about a minute of a query ending. Query it from Hue's Hive editor:
+Rows appear within 15 minutes of a query ending.
+
+**Memory leak, [HIVE-30340](https://issues.apache.org/jira/browse/HIVE-30340).** Every flush that writes records
+leaks memory in HiveServer2 until it restarts. `IcebergRepository.prepareConfForWrite()` registers a new
+`QueryState` with `SessionState.addQueryState()`, and nothing calls `removeQueryState()`. Each leaked state keeps
+a `sys.query_history` table copy (a full `Configuration` and every snapshot of the table) through
+`QueryState.resourceMap`. Leaked memory therefore scales with (flushes since start) × (snapshots of the table).
+With the original 60 s flush and the minute-by-minute lab-health canaries, it helped OOM-kill `hiveserver2-0`
+after about 2.5 hours on 2026-12-08. The 900 s interval holds 24 hours of leak to roughly 400 MB. Cloudera ships
+query history off, with a 1-hour flush. To confirm the leak on a running pod:
+
+```bash
+kubectl exec -n warehouse hiveserver2-0 -- bash -c 'jcmd $(pgrep -f server.HiveServer2) GC.class_histogram |
+  grep -E " org.apache.hadoop.hive.ql.QueryState$| org.apache.iceberg.(BaseTable|TableMetadata)$"'
+```
+
+The counts grow by one per flush that had records. Raise the interval to slow the leak, or set
+`hive.query.history.enabled=false` to stop it; with history off, `sys.query_history` and `hiveCtl query`'s
+history section get no new rows. Query it from Hue's Hive editor:
 
 ```sql
 SELECT start_time, end_user, query_state, total_time_ms, sql
